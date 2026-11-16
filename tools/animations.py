@@ -185,7 +185,7 @@ def with_models(result):
 FACE_BONE = re.compile(r'face|eye|brow|lid|mouth|cheek|jaw|lip|nose|nostril|tongue|teeth|tooth', re.I)
 BODY_BONE = re.compile(r'^(hips|pelvis|spine|trajectory|connect|root|reference)', re.I)
 FACE_CLIP = re.compile(r'face|mouth|talk|lip|blink|viseme', re.I)
-INDEX_VERSION = 2
+INDEX_VERSION = 3  # 3: additive from the clip controller's Modes
 
 
 def face_kind(name, ordered):
@@ -242,7 +242,7 @@ def discover(game):
                     continue  # the same clip in both platforms' banks
                 entry['seen'].add(name.lower())
                 entry['clips'].append({'name': name, 'key': anim['__guid'], 'frames': anim.get('NumKeys', 0),
-                                       'fps': fps, 'additive': bool(anim.get('Additive')), 'banks': group,
+                                       'fps': fps, 'additive': db.is_additive(anim), 'banks': group,
                                        'face': face, 'face_only': face_only})
     for entry in characters.values():
         entry.pop('seen')

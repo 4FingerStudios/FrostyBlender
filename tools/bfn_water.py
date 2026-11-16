@@ -7,6 +7,7 @@ shader graphs, set up by colour parameters instead of textures. Their sections g
 """
 import hashlib
 import json
+import re
 
 WATER_GRAPH = 'art/shaders/water/'
 # The shared wave normal of BFN's water shaders, when the level exports it.
@@ -116,9 +117,11 @@ def sea_section(level, box, terrain, cell=4.0):
         iz = np.floor((world[:, 2] - z0) / cell).astype(int)
         ok = (ix >= 0) & (ix < nx) & (iz >= 0) & (iz < nz)
         np.minimum.at(low, (iz[ok], ix[ok]), world[ok, 1])
-    wet = (low < level) | np.isinf(low)
+    land = ~np.isinf(low)
+    wet = (low < level) | ~land
     if not wet.any():
         return None
+    flooded = float((wet & land).sum()) / max(int(land.sum()), 1)  # how much of the level's own ground it covers
     iz, ix = np.nonzero(wet)
     corners = np.array([[0, 0], [0, 1], [1, 1], [1, 0]])
     xs = (x0 + (ix[:, None] + corners[None, :, 0]) * cell).reshape(-1)
@@ -131,7 +134,24 @@ def sea_section(level, box, terrain, cell=4.0):
             'normals': np.tile(np.array([0, 1, 0], np.float32), (count, 1)),
             'uv': np.stack([(xs - x0) / 64, (zs - z0) / 64], axis=1).astype(np.float32),
             'indices': indices, 'color': np.ones((count, 3), np.float32), 'palette': np.zeros(count, np.float32),
-            'material_id': 0}, int(wet.sum())
+            'material_id': 0}, int(wet.sum()), flooded
+
+
+MAX_FLOODED = .35
+FLOATING = re.compile(r'vistasailboat|vistaboat', re.I)  # vista boats sit on the open sea; rowboats are props on land too
+
+
+def boat_level(places, minimum=3):
+    """The sea's height from what floats on it: the most common height (to half a metre) of the vista boat
+    placements, averaged over those within a metre of it; None with fewer than `minimum` of them."""
+    import collections
+    heights = [p['matrix'][1][3] for p in places
+               if FLOATING.search((p.get('tags') or {}).get('source', '')) and not p['tags']['source'].endswith('.physics')]
+    if len(heights) < minimum:
+        return None
+    mode = collections.Counter(round(h * 2) / 2 for h in heights).most_common(1)[0][0]
+    near = [h for h in heights if abs(h - mode) <= 1]
+    return sum(near) / len(near)
 
 
 def sea(converter, entities, places, box):
@@ -150,6 +170,7 @@ def sea(converter, entities, places, box):
     if box is None:
         allpts = np.concatenate(terrain)
         box = (*allpts[:, [0, 2]].min(axis=0).tolist(), *allpts[:, [0, 2]].max(axis=0).tolist())
+    afloat = boat_level(places)
     out, done = [], set()
     for doc, obj, matrix in entities:
         for pointer in obj.get('Components', []) or []:
@@ -161,13 +182,19 @@ def sea(converter, entities, places, box):
                 continue
             done.add(rid)
             points = [tuple((matrix @ np.array([*q, 1]))[:3]) for q in shape_points(converter.archive.data(res))]
-            level = sea_level(points)
+            # Boats float on the sea: their waterline is a surer level than the shape's points, which spread
+            # over many heights (Daisy Drive's mostly sit at a pond in town, 19 m above the bay).
+            level = afloat if afloat is not None else sea_level(points)
             if level is None:
                 continue
             built = sea_section(level, box, terrain)
             if not built:
                 continue
-            section, cells = built
+            section, cells, flooded = built
+            # A sea floods a coast, not the level: a shape's height that would drown most of the ground is
+            # inland water (Colossal Fossil's reservoir up in the canyon), so it gets no sea.
+            if afloat is None and flooded > MAX_FLOODED:
+                continue
             # The colour of an authored water mesh lying at the same level (a lake that is part of the sea).
             material = None
             for p in places:
@@ -191,6 +218,7 @@ def sea(converter, entities, places, box):
             placement[:3, 3] = centre
             out.append({'kind': 'frostbite_mesh', 'name': 'Sea surface', 'matrix': placement.tolist(),
                         'tags': {'mesh': rel, 'material_0': material, 'surface': 'water', 'sea_level': round(level, 3),
-                                 'sea_cells': cells, 'source': (asset[1].get('Name') or '')},
+                                 'sea_level_source': 'boats' if afloat is not None else 'water shape',
+                                 'sea_cells': cells, 'sea_flooded': round(flooded, 3), 'source': (asset[1].get('Name') or '')},
                         'values': {'collision': 0}})
     return out

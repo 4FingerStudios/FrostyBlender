@@ -762,20 +762,14 @@ def convert(export_dir, textures, assets, out):
     def rig_file(key):
         character, index = key
         return 'skeletons/frostbite/%s_%s%s.json' % (kind, character, '_%d' % index if index else '')
-    for asset in inventory['assets']:
-        if asset.get('root_type') not in MESH_TYPES or 'document' not in asset:
-            continue
-        doc = document(asset['name'])
-        if doc is None:
-            continue
-        obj = doc['objects'][0]
-        item = item_of.get((asset.get('bundle') or '').lower())
+    def place(asset, doc, obj, item, variation):
+        """One mesh as a scene place, skinned to its character's rig, labelled with the item that brings it."""
         label = ('%s (%s)' % (item['name'], title(item['slot'])) if item.get('slot') else item['name']) if item             else asset['name'].split('/')[-1]
         try:
-            rel, materials = mesh_of(doc, obj, variation_of.get(doc.get('guid'), 0))
+            rel, materials = mesh_of(doc, obj, variation)
         except Exception as error:  # one bad mesh must not lose the other items
             errors.append({'stage': 'mesh', 'name': asset['name'], 'error': str(error)})
-            continue
+            return
         tags = {'mesh': rel, 'source': obj.get('Name', asset['name']), 'level_instance': label, 'profile': kind}
         skin = (Path(assets) / rel).with_suffix('.skin')
         character = item_character(kind, item) if item else character_of(kind, asset.get('bundle') or '')
@@ -798,6 +792,31 @@ def convert(export_dir, textures, assets, out):
         tags.update({'material_%d' % i: m for i, m in enumerate(materials)})
         places.append({'kind': 'frostbite_mesh', 'name': asset['name'].split('/')[-1], 'matrix': identity,
                        'tags': tags, 'values': {'collision': 0}})
+
+    for asset in inventory['assets']:
+        if asset.get('root_type') not in MESH_TYPES or 'document' not in asset:
+            continue
+        doc = document(asset['name'])
+        if doc is None:
+            continue
+        place(asset, doc, doc['objects'][0], item_of.get((asset.get('bundle') or '').lower()),
+              variation_of.get(doc.get('guid'), 0))
+    # Material variants (an item's Diamond, Gem, Gold, Silver ...): their bundles pair the mesh the plain item
+    # brings with an ObjectVariation (MeshAndVariationPair) and carry no mesh of their own. Each places that mesh
+    # again with the variation's materials, under its own item (Garden Warfare; BFN's meshes take no variation).
+    own_mesh = {(a.get('bundle') or '').lower() for a in inventory['assets'] if a.get('root_type') in MESH_TYPES}
+    for asset in inventory['assets'] if kind != 'bfn' else ():
+        bundle = (asset.get('bundle') or '').lower()
+        if asset.get('root_type') != 'BlueprintBundle' or bundle not in item_of or bundle in own_mesh                 or bundle in tattoo_bundles:
+            continue
+        bdoc = document(asset['name'])
+        for obj in (bdoc.get('objects') or [] if bdoc is not None else []):
+            if obj.get('$type') != 'MeshAndVariationPair':
+                continue
+            mesh, variation = archive.resolve(bdoc, obj.get('MeshAsset')), archive.resolve(bdoc, obj.get('Variation'))
+            if mesh and variation and variation[1].get('NameHash') and mesh[1].get('$type') in MESH_TYPES:
+                place({'name': mesh[0].get('name') or asset['name'], 'bundle': asset.get('bundle')}, mesh[0],
+                      mesh[1], item_of[bundle], variation[1]['NameHash'])
     if hasattr(converter, 'finish_textures'):
         converter.finish_textures()
     for key in used:

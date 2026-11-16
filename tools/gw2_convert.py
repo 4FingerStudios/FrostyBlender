@@ -1,4 +1,5 @@
 """Static GW2 environment conversion; authored gameplay and Havok are not ported."""
+import re
 import json
 import hashlib
 import struct
@@ -14,6 +15,8 @@ import gw2_physics
 import terrain_decals
 
 
+# GW2 game-mode sub-level set pieces (gw2_convert skips them): the character-select backdrop room, zone markers.
+GW2_MODE_SET = re.compile(r'charselectbackdrop|_zone_cylinder|zone_cylinder|armedzone', re.I)
 SPAWNS = ('PVZCharacterSpawnReferenceObjectData', 'AlternateSpawnEntityData', 'VehicleSpawnReferenceObjectData')
 
 
@@ -732,15 +735,15 @@ class Gw2Converter(Converter):
         targets = self._event_targets[key]
         return bool(targets) and any(o is obj for i, o in enumerate(doc['objects']) if i in targets)
 
-    def environment(self, environments):
-        """Sun, sky and fog of the level's main visual environment (tools/environment.py). Empty when the
-        level has none."""
+    def environment(self, environments, daytime=None):
+        """Sun, sky and fog of the level's main visual environment (tools/environment.py) for daytime ('day' or
+        'night'). Empty when the level has none."""
         def sky_texture(doc, ref):
             texture = self.archive.resolve(doc, ref)
             return self.texture(texture[0]['guid']) if texture else None
-        out = environment.pick(environments, self.archive.resolve, sky_texture)
+        out = environment.pick(environments, self.archive.resolve, sky_texture, daytime=daytime)
         try:
-            out.update(environment.grade(environments, self.archive.resolve, self.grading_lut))
+            out.update(environment.grade(environments, self.archive.resolve, self.grading_lut, daytime, out.get('environment')))
         except (ValueError, KeyError, TypeError, struct.error) as error:
             self.errors.append({'stage': 'colour grade', 'error': str(error)})
         return out
@@ -959,6 +962,11 @@ class Gw2Converter(Converter):
                     # GW1 game-mode sub-levels each place the painted spawn-screen backdrops: boxes, not world geometry.
                     self.skipped['GW1 spawn-screen backdrop'] = self.skipped.get('GW1 spawn-screen backdrop', 0) + 1
                     return
+                if not gw1 and GW2_MODE_SET.search(mesh[1].get('Name', '')):
+                    # GW2 game-mode sub-levels each place the character-select backdrop room (big untextured boxes)
+                    # and their capture or bomb zone markers: game UI, not world geometry.
+                    self.skipped['GW2 game-mode set piece'] = self.skipped.get('GW2 game-mode set piece', 0) + 1
+                    return
                 rig_tags = None
                 skinned = mesh[1].get('$type') == 'SkinnedMeshAsset'
                 if not skinned:
@@ -1052,7 +1060,7 @@ class Gw2Converter(Converter):
                 spawn = centres[0].tolist()
                 spawn[1] = self.floor_at(spawn[0], spawn[2], spawn[1]+2) + .5
         outdoor = {'stream_load_distance': 2048, 'stream_unload_distance': 2400, 'sun_intensity': 2.4}
-        outdoor.update(self.environment(environments))
+        outdoor.update(self.environment(environments, next((t for t in ('night', 'day') if t in choice.lower()), None)))
         places.insert(0, {'kind': 'frostbite_environment', 'name': 'GW2 outdoor settings', 'at': [0, 0, 0],
                           'values': outdoor, 'tags': {}})
         places.insert(0, {'kind': 'spawn', 'name': 'GW2 editor spawn', 'at': spawn, 'values': {}, 'tags': {}})

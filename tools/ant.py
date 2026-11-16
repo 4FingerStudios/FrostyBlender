@@ -432,6 +432,15 @@ class Database:
             return clip['__name']
         return name or anim['__guid']
 
+    def is_additive(self, anim):
+        """Whether a clip's keys are offsets on top of the playing pose rather than a pose. GW1/GW2 clip assets
+        carry no Additive field; their clip controller's Modes has bit 4 set instead (fire, hit and other
+        overlays: Modes 7; poses: 3)."""
+        if anim.get('Additive'):
+            return True
+        modes = (self.clips_of.get(anim['__guid']) or {}).get('Modes')
+        return isinstance(modes, int) and bool(modes & 4)
+
     def animations(self):
         return [o for o in self.objects.values() if o['__type'] in ('VbrAnimationAsset', 'DctAnimationAsset', 'RawAnimationAsset')]
 
@@ -632,7 +641,7 @@ def clip_frames(db, anim, game):
     q, v, fl = anim.get('QuaternionCount', 0), anim.get('Vector3Count', 0), anim.get('FloatCount', 0)
     cq, cv, cf = anim.get('ConstQuaternionCount', 0), anim.get('ConstVector3Count', 0), anim.get('ConstFloatCount', 0)
     palette = anim.get('ConstantPalette') or []
-    additive = bool(anim.get('Additive'))
+    additive = db.is_additive(anim)
     defaults = {} if additive else db.defaults(rig)
     total = len(ordered)
     if anim.get('Flags', 0) & NO_CHANNEL_MAP:

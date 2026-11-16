@@ -34,7 +34,7 @@ UNREAL = ROOT / 'unreal_plugin' / 'FrostyBlender'
 TYPES = ROOT / 'data' / 'bfn_types.json'
 DIST = ROOT / 'dist'
 # Export for Unreal and the unfinished Frosty mod writer, in --dev builds only.
-DEV_ONLY = ('unreal_export.py', 'unreal_link.py', 'unreal', 'mod_export.py')
+DEV_ONLY = ('unreal_export.py', 'unreal_link.py', 'unreal_gltf.py', 'unreal_bridge.py', 'unreal_fx.py', 'unreal_map.py', 'unreal', 'mod_export.py')
 DEV_TOOLS = ('fbmod.py', 'mesh_mod.py')
 SECRET = re.compile(r'(?i)aura_bfn_key\s*=\s*["\'][0-9a-f]{16,}')
 

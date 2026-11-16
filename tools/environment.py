@@ -12,15 +12,34 @@ LUMENS_PER_WATT = 683.0
 BLENDER_SUN = 2.0  # W/m2: what the importer gives a full-strength game sun (2 x its brightest colour channel)
 
 
+import re
+
+
 def vec(value):
     return [float(value.get(axis, 0.0)) for axis in 'xyz'] if isinstance(value, dict) else None
 
 
-def pick(environments, resolve, sky_texture, physical=False):
+# Visual environments that light something other than the map itself: GW2's game-mode sub-levels each place the
+# character-select portal room (VisEnv_CharSelect_PortalA), whose sky and fog outranked Colizeum's own.
+NOT_THE_MAP = re.compile(r'charselect|frontend|backdrop|spawnscreen|underwater', re.I)
+
+
+def other_time(daytime, source, target):
+    """Whether a visual environment is for the other time of day than daytime ('day', 'night' or None): its layer
+    or name has the other one as a word (levels/level_fe_hub/night, VisEnv_Night_HUB; not VisEnv_Nightmare)."""
+    other = {'day': 'night', 'night': 'day'}.get(daytime)
+    return bool(other) and bool(re.search(r'(^|[/_\-])%s($|[/_\-])' % other,
+                                          '%s/%s' % (source, target[1].get('Name') or ''), re.I))
+
+
+def pick(environments, resolve, sky_texture, physical=False, daytime=None):
     """The main visual environment's values: of the (priority, source, (doc, blueprint)) references the walk
     found, the one with an outdoor light, preferring one with a sky and fog, then the highest priority.
     resolve(doc, ref) gives (doc, object) or None; sky_texture(doc, ref) gives an asset path or None.
-    physical: the sun's intensity is in lux (Battle for Neighborville). Empty when the level has none."""
+    physical: the sun's intensity is in lux (Battle for Neighborville). daytime ('day' or 'night'): the map's time
+    of day; environments of the other one lose (Backyard Battleground switches day and night at runtime, so a
+    day map still loads its night layer, whose VisEnv_Night_HUB outranks VisEnv_Day_HUB). Empty when the level
+    has none."""
     def components(target):
         doc, blueprint = target
         entity = resolve(doc, blueprint.get('Object'))
@@ -34,19 +53,42 @@ def pick(environments, resolve, sky_texture, physical=False):
         return found
     # The map's main environment has a sky; smaller ones (VisEnv_..._MiningArea) only nudge the light
     # inside an area, so they lose to it whatever their priority.
-    best = None
+    best, seen = None, []
     for priority, source, target in sorted(environments, key=lambda e: -e[0]):
         parts = components(target)
+        found = parts.get('OutdoorLightComponentData')
+        seen.append({'name': target[1].get('Name') or '', 'priority': priority, 'layer': source,
+                     'sky': 'SkyComponentData' in parts, 'fog': 'FogComponentData' in parts,
+                     'sun_color': vec(found[1].get('SunColor')) if found else None})
+        if NOT_THE_MAP.search(target[1].get('Name') or ''):
+            continue
         if 'OutdoorLightComponentData' not in parts:
             continue
-        rank = ('SkyComponentData' in parts, 'FogComponentData' in parts, priority)
+        # Without a sky they are all area tweaks (GW1 Rush maps light each stage's area: Main Street's last,
+        # the garden centre, has a green sun): the lowest priority is the base the others adjust.
+        sky = 'SkyComponentData' in parts
+        rank = (not other_time(daytime, source, target), sky, 'FogComponentData' in parts, priority if sky else -priority)
         if best is None or rank > best[0]:
-            best = (rank, target, parts)
+            best = (rank, target, parts, priority)
     if best is None:
         return {}
-    _, target, parts = best
+    _, target, parts, base_priority = best
+    # A fog-only environment (perhaps with camera view distance) above the main one overrides just its fog, as Frostbite blends environments per
+    # component by priority: Backyard Battleground's VisEnv_DrawDistanceBoost pushes the day fog from 320 to 550 m.
+    # (Area environments such as VisEnv_Day_HUB_Underground carry colour correction too, and full-screen effects
+    # live under FX/.)
+    fog_over = None
+    for priority, source, target_ in environments:
+        name = target_[1].get('Name') or ''
+        if priority <= base_priority or NOT_THE_MAP.search(name) or name.lower().startswith('fx/')                 or other_time(daytime, source, target_):
+            continue
+        extra = components(target_)
+        if 'FogComponentData' in extra and set(extra) <= {'FogComponentData', 'CameraParamsComponentData'} and (fog_over is None or priority > fog_over[0]):
+            fog_over = (priority, name, extra)
+    if fog_over:
+        parts = dict(parts, FogComponentData=fog_over[2]['FogComponentData'])
     light = parts['OutdoorLightComponentData'][1]
-    out = {'environment': target[1].get('Name', ''),
+    out = {'environment': target[1].get('Name', ''), 'environment_candidates': seen,
            'sun_color': vec(light.get('SunColor')), 'sky_color': vec(light.get('SkyColor')),
            'ground_color': vec(light.get('GroundColor')),
            'sun_rotation': [float(light.get('SunRotationX', 0.0)), float(light.get('SunRotationY', 45.0))]}
@@ -62,6 +104,8 @@ def pick(environments, resolve, sky_texture, physical=False):
                                                                ('PanoramicUVMinY', 0.0), ('PanoramicUVMaxY', 1.0))]
             out['sky_rotation'] = float(sky.get('PanoramicRotation', 0.0))
             out['sky_tile'] = float(sky.get('PanoramicTileFactor', 1.0))
+    if fog_over:
+        out['fog_environment'] = fog_over[1]
     if 'FogComponentData' in parts:
         fog = parts['FogComponentData'][1]
         out['fog_color'] = vec(fog.get('FogColor'))
@@ -73,15 +117,20 @@ def pick(environments, resolve, sky_texture, physical=False):
     return {k: v for k, v in out.items() if v is not None}
 
 
-def grade(environments, resolve, lut):
+def grade(environments, resolve, lut, daytime=None, main=None):
     """The level's colour grade: of the visual environments with colour correction, the one the level gives the
     highest priority (gameplay states such as Overtime are excluded or referenced at priority 0; underwater
-    ones only apply under water). Its grading LUT as an image (lut(doc, ref) gives an asset path or None), and
+    ones only apply under water). The main environment's own (main: its name, from pick) comes first: the effects
+    camera VE_AC130Cam and area tweaks such as VisEnv_Day_HUB_Underground_Tunnel outrank it. Its grading LUT as an image (lut(doc, ref) gives an asset path or None), and
     brightness, contrast and saturation where they aren't neutral. Empty when the level has none."""
     best = None
     for priority, source, target in environments:
         if 'underwater' in (target[1].get('Name') or '').lower():
             continue
+        if other_time(daytime, source, target):   # (see pick)
+            priority -= 1 << 30
+        if main and (target[1].get('Name') or '') == main:
+            priority += 1 << 30
         entity = resolve(target[0], target[1].get('Object'))
         for ref in (entity[1].get('Components', []) or []) if entity else []:
             part = resolve(entity[0], ref)
