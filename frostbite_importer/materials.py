@@ -187,6 +187,31 @@ def _prop_tint(mat, colours, uvmap, normal, target):
     mat.diffuse_color = q1
 
 
+EMISSION_NODE = 'Game emission'
+
+
+def _emission(mat, emissive, uvmap, mask, tile, group, out):
+    """Battle for Neighborville prop glow (tools/convert_legacy.py bfn_emissive): the mask texture's alpha times
+    the colour of the UV quadrant, added to the surface. The colours are luminance in nits; the importer sets the
+    strength once it knows the map's sun (scene_import.Importer.scale_emission)."""
+    link = mat.node_tree.links.new
+    node, mix = _mixer(mat)
+    link(tile.outputs['Vector'], mask.inputs['Vector'])
+    mask.label = 'Mask (alpha: glow)'
+    peak = max(max(q) for q in emissive['quadrants']) or 1.0
+    colour = quadrant_colour(mat, [[v / peak for v in q] + [1.0] for q in emissive['quadrants']], uvmap, -700, -700)
+    glow = mix((0, 0, 0, 1), colour, mask.outputs['Alpha'], -100, -550, 'Glow mask (mask alpha)')
+    emission = node('ShaderNodeEmission', 100, -450, name=EMISSION_NODE, label='Game emission')
+    link(glow, emission.inputs['Color'])
+    emission.inputs['Strength'].default_value = 0.0
+    add = node('ShaderNodeAddShader', 300, -100)
+    link(group.outputs['BSDF'], add.inputs[0])
+    link(emission.outputs['Emission'], add.inputs[1])
+    out.location = (500, 0)
+    link(add.outputs['Shader'], out.inputs['Surface'])
+    mat['frostbite_emissive_nits'] = peak
+
+
 def _build_material(mat, doc, image, game_shaders=False):
     if doc.get('surface') == 'water':
         from .water_materials import build
@@ -275,6 +300,8 @@ def _build_material(mat, doc, image, game_shaders=False):
         mask.image = image(textures['mask'], True)
         mask.label = 'Mask (unused by Aura shader)'
         mask.location = (-450, -500)
+        if doc.get('emissive'):
+            _emission(mat, doc['emissive'], uvmap, mask, tile, group, out)
     # Solid/Texture view uses the active image, independently of BSDF links.
     for node in nodes:
         node.select = False

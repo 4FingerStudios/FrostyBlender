@@ -228,8 +228,10 @@ class FrostbiteState(bpy.types.PropertyGroup):
                          description='Installed PvZ Garden Warfare 1 or 2, Battle for Neighborville (or Skate) folder')
     maps: CollectionProperty(type=FrostbiteMap)
     index: IntProperty()
-    texture_size: EnumProperty(name='Texture size', default='1024', items=[
-        ('512', '512', ''), ('1024', '1024', ''), ('2048', '2048', 'Largest; uses much more disk')])
+    texture_size: EnumProperty(name='Texture size', default='AUTO', items=[
+        ('AUTO', 'Auto', "1024, or smaller for maps whose textures wouldn't fit in an eighth of this PC's memory "
+                         "(the biggest maps need 6+ GB at 1024, and twice that while rendering)"),
+        ('512', '512', ''), ('1024', '1024', ''), ('2048', '2048', 'Largest; uses much more disk and memory')])
     game_shaders: BoolProperty(name='GW2 game shaders', default=False,
                                description='Use GW2 packed masks for occlusion, smoothness, metalness, tint and emission. '
                                            'GW1 materials handle their authored channels automatically')
@@ -409,6 +411,9 @@ def _poll_job():
     try:
         importer = import_scene(bpy.context, result['scene'], Path(result['assets']), state)
         note = ' (%d converter errors, see scene.report.json)' % result['errors'] if result['errors'] else ''
+        if result.get('texture_limit'):
+            # Auto texture size lowered a map too big for this PC's memory (bridge.texture_env).
+            note += '; textures at %d to fit memory (pick a Texture size for full detail)' % result['texture_limit']
         if state:
             state.status = 'Done: %d meshes, %d materials%s' % (len(importer.meshes), len(importer.materials), note)
     except Exception as error:

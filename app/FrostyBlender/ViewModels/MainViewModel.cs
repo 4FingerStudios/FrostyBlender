@@ -81,7 +81,7 @@ public partial class MainViewModel : ObservableObject
     };
 
     public IReadOnlyList<string> Games { get; } = new[] { "GW1", "GW2", "BFN" };
-    public IReadOnlyList<string> TextureSizes { get; } = new[] { "512", "1024", "2048" };
+    public IReadOnlyList<string> TextureSizes { get; } = new[] { "Auto", "512", "1024", "2048" };
     public IReadOnlyList<string> MapEffectChoices { get; } = new[] { "None", "Ambient", "All" };
 
     public ObservableCollection<Entry> Entries { get; } = new();
@@ -105,7 +105,7 @@ public partial class MainViewModel : ObservableObject
     [ObservableProperty] private string _unrealStatus = "Unreal isn't open";
     [ObservableProperty] private string _jobStatus = "";
     [ObservableProperty] private bool _sending;
-    [ObservableProperty] private string _textureSize = "1024";
+    [ObservableProperty] private string _textureSize = "Auto";  // 1024, lower for maps too big for memory
     [ObservableProperty] private bool _rig = true;
     [ObservableProperty] private bool _gameShaders;
     [ObservableProperty] private bool _proRig = true;

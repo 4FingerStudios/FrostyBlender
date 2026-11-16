@@ -245,6 +245,8 @@ def _run(request):
     options = request.get('options') or {}
     if options.get('texture_size') in ('512', '1024', '2048'):
         scene.frostbite.texture_size = options['texture_size']
+    elif str(options.get('texture_size', '')).lower() == 'auto':
+        scene.frostbite.texture_size = 'AUTO'
     if 'game_shaders' in options:
         scene.frostbite.game_shaders = bool(options['game_shaders'])
     # Map settings from the app (older apps send none, and the panel's values stay).

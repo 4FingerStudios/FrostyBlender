@@ -89,6 +89,34 @@ int main(int argc,char** argv) {
    unsigned textureLimit=2048;
    bool capTextureSize=false;
    if(const char* setting=std::getenv("AURA_IMPORT_TEXTURE_SIZE")) {textureLimit=std::clamp(std::atoi(setting),128,2048);capTextureSize=true;}
+   // Auto size: with a budget (MB of decoded RGBA, about what Blender needs to hold them all), lower the size
+   // limit of the whole set a power of two at a time, down to 256, until the textures fit. Sizes come from the
+   // headers alone; nothing is decoded twice.
+   const unsigned requestedLimit=textureLimit;
+   if(const char* setting=std::getenv("AURA_IMPORT_TEXTURE_BUDGET_MB")) {
+    const double budget=std::max(64,std::atoi(setting))*1048576.0;
+    std::vector<std::pair<unsigned,unsigned>> sizes;
+    for(const auto& a:work) {
+     try {
+      std::vector<std::byte> meta;for(const auto& b:a["metadata"])meta.push_back(std::byte(b.get<unsigned>()));
+      auto header=fb::read_texture_header(read(folder/a["path"].get<std::string>()),meta);
+      sizes.emplace_back(std::max<unsigned>(1,header.width),std::max<unsigned>(1,header.height));
+     } catch(const std::exception&) {}
+    }
+    auto total=[&](unsigned limit) {
+     double bytes=0;
+     for(auto [w,h]:sizes) {
+      const double scale=std::min(1.0,double(limit)/std::max(w,h));
+      bytes+=std::max(1.0,w*scale)*std::max(1.0,h*scale)*4;
+     }
+     return bytes;
+    };
+    while(textureLimit>256 && total(textureLimit)>budget) textureLimit/=2;
+    capTextureSize=true;
+    std::cout<<"Texture budget "<<int(budget/1048576)<<" MB: "<<sizes.size()<<" textures need "
+             <<int(total(requestedLimit)/1048576)<<" MB at "<<requestedLimit<<", "<<int(total(textureLimit)/1048576)
+             <<" MB at "<<textureLimit<<"\n";
+   }
    std::atomic<size_t> next{0};
    auto decode=[&] {
     for(size_t i=next.fetch_add(1);i<work.size();i=next.fetch_add(1)) {
@@ -113,7 +141,7 @@ int main(int argc,char** argv) {
     if(!results[i].is_null()) decoded[work[i]["resource_id"].get<std::string>()]=std::move(results[i]);
     if(!failures[i].is_null()) errors.push_back(std::move(failures[i]));
    }
-   writeJson(out/"textures.json",{{"textures",decoded},{"errors",errors}});std::cout<<"Decoded "<<decoded.size()<<" textures; "<<errors.size()<<" errors\n";return errors.empty()?0:3;
+   writeJson(out/"textures.json",{{"textures",decoded},{"errors",errors},{"size_limit",textureLimit},{"requested_limit",requestedLimit}});std::cout<<"Decoded "<<decoded.size()<<" textures; "<<errors.size()<<" errors\n";return errors.empty()?0:3;
   } catch(const std::exception& e) {std::cerr<<e.what();return 2;}
  }
  if(argc!=4) {std::cerr<<"usage: aura_frostbite_reader game-root mod-root output-directory\n";return 1;}

@@ -27,7 +27,28 @@ ROLES = {
 }
 TINT_NAMES = ('Tint_Color', 'Tint_Color2', 'TintColorQ1', 'TintColorQ2', 'TintColorQ3', 'TintColorQ4',
               'DecalColor', 'DecalColor2', 'DecalColorQ1', 'DecalColorQ2', 'DecalColorQ3', 'DecalColorQ4',
-              'DecalSmoothness')
+              'DecalSmoothness',
+              'Emissive_Color', 'EmissiveColorQ1', 'EmissiveColorQ2', 'EmissiveColorQ3', 'EmissiveColorQ4')
+# Emissive colours are luminance in nits (Frostbite's PBR units, like the lights in lumens); a few nits is
+# invisible beside a lit surface, and 1.0 is what the shader graphs leave when a prop doesn't glow.
+EMISSIVE_MIN_NITS = 10.0
+
+
+def bfn_emissive(vectors, textures):
+    """Battle for Neighborville prop glow (GW3_Prop_Main and its kin): the __RSMEmissive texture's alpha is the
+    emissive mask (red reflectance, green smoothness, blue metalness), times Emissive_Color, or the colour of the
+    UV quadrant (EmissiveColorQ1..Q4). {'quadrants': [[r, g, b] in nits] x4} or None when nothing glows.
+    Blinking (EmissiveFrequency, EmissiveAmplitude) is not ported: the glow is steady."""
+    if '__rsmemissive' not in textures:
+        return None
+    single = vectors.get('Emissive_Color')
+    quadrants = [vectors.get('EmissiveColorQ%d' % i) or single for i in range(1, 5)]
+    if not any(quadrants):
+        return None
+    quadrants = [[round(max(0.0, v), 3) for v in (q or [0.0, 0.0, 0.0])[:3]] for q in quadrants]
+    if max(max(q) for q in quadrants) < EMISSIVE_MIN_NITS:
+        return None
+    return {'quadrants': quadrants}
 
 
 def tint_vectors(shader):
@@ -240,9 +261,11 @@ class LegacyConverter:
         self.subworlds = {n.split('/')[-1] for n, (a, d) in archive.documents.items() if a.get('root_type') == 'SubWorldData'}
         self.texdir = Path(textures); self.texture_info = json.loads((self.texdir / 'textures.json').read_text())['textures']
         self.assets = Path(assets); self.meshes = {}; self.materials = {}; self.texture_paths = {}; self.errors = []
+        self.section_materials = {}  # mesh resource id -> [(material index, section name)]
         self.counts = {'triangles': 0, 'vertices': 0, 'instances': 0, 'skipped_hidden': 0, 'terrain_tiles': 0}
         self.by_name = {name: entry for name, entry in archive.documents.items()}
         self.variations = self.material_variations()
+        self.object_variations = self.object_material_variations() if self.game == 'bfn' else {}
         self.floor = []
         self.terrains = set()
         # Battle for Neighborville water materials, decal volumes and placed effects (bfn_*.py).
@@ -272,6 +295,28 @@ class LegacyConverter:
                     key = doc['imports'][ref['index']]['object']
                     out.setdefault(key, (doc, material.get('TextureParameters', [])))
         return out
+
+    def object_material_variations(self):
+        """Battle for Neighborville per-object variants (the balloon debris in red, blue or yellow): a reference
+        names an ObjectVariation, and the MeshVariationDatabase entry for that variation's NameHash gives each
+        mesh material a MeshMaterialVariation whose shader parameters override the material's.
+        {(name hash, material guid): (database doc, MaterialVariation pointer)}."""
+        out = {}
+        for name, (asset, doc) in self.archive.documents.items():
+            if asset.get('root_type') != 'MeshVariationDatabase': continue
+            for entry in doc['objects'][0].get('Entries', []):
+                variation = entry.get('VariationAssetNameHash')
+                if not variation or entry.get('SubVariationNameHash'): continue
+                for material in entry.get('Materials', []):
+                    ref, override = material.get('Material'), material.get('MaterialVariation')
+                    if not ref or ref.get('$pointer') != 2 or not override: continue
+                    out.setdefault((variation, doc['imports'][ref['index']]['object']), (doc, override))
+        return out
+
+    def variation_hash(self, doc, ref):
+        """The NameHash of the ObjectVariation a reference or placement points to, or 0."""
+        found = self.resolve(doc, ref) if ref else None
+        return int(found[1].get('NameHash') or 0) if found and found[1].get('$type') == 'ObjectVariation' else 0
 
     # ---- textures and materials ----
     def texture(self, doc, pointer):
@@ -308,7 +353,7 @@ class LegacyConverter:
         png(self.assets / rel, *image)
         return rel
 
-    def material(self, mesh_doc, mesh_obj, index, section_name):
+    def material(self, mesh_doc, mesh_obj, index, section_name, variation=0):
         materials = mesh_obj.get('Materials', [])
         found = self.resolve(mesh_doc, materials[index]) if index < len(materials) else None
         params, vectors = [], {}
@@ -337,6 +382,14 @@ class LegacyConverter:
                 var_doc, var_params = self.variations[mat['$guid']]
                 params += [(var_doc, p) for p in var_params]
             params += [(mat_doc, p) for p in shader.get('TextureParameters', [])]
+            # A per-object variant's MeshMaterialVariation overrides last (object_material_variations).
+            override = self.object_variations.get((variation, mat.get('$guid'))) if variation else None
+            found_override = self.resolve(*override) if override else None
+            if found_override and isinstance(found_override[1].get('Shader'), dict):
+                variant = found_override[1]['Shader']
+                vectors.update(tint_vectors(variant))
+                params += [(found_override[0], p) for p in variant.get('TextureParameters', [])]
+                self.counts['variant_materials'] = self.counts.get('variant_materials', 0) + 1
         # A later source overrides an earlier one only where its texture resolves.
         by_name = {}
         for d, p in params:
@@ -353,12 +406,16 @@ class LegacyConverter:
                         if role == 'base': transparency = result[1]
                     break
         tint = bfn_tint(vectors, by_name) if self.game == 'bfn' else None
+        # The glow mask is the alpha of __RSMEmissive, which is then the material's mask texture.
+        emissive = (bfn_emissive(vectors, by_name) if self.game == 'bfn' and textures.get('mask')
+                    and '__rsmemissive' in by_name and 'asm' not in by_name else None)
         graph = (preset[1].get('Name') or '') if found and preset and preset[1] is not None else ''
         decal = None
         if self.game == 'bfn' and 'gw3_prop_decal' in graph.lower() and textures.get('decal'):
-            decal, tint = bfn_prop_decal(vectors, graph), None
+            decal, tint, emissive = bfn_prop_decal(vectors, graph), None, None
         digest = hashlib.sha256(json.dumps([textures, section_name.lower()] + ([tint] if tint else [])
-                                           + ([decal] if decal else []), sort_keys=True).encode()).hexdigest()[:20]
+                                           + ([decal] if decal else []) + ([emissive] if emissive else []),
+                                           sort_keys=True).encode()).hexdigest()[:20]
         if digest in self.materials: return self.materials[digest]
         params_rows = [[1, 1, 1, 1], [.7, 0, 1, 0], [1, 1, 0, 0], [0, 0, 0, 0]]
         hinted = any(h in (section_name + ' ' + names.get('base', '')).lower() for h in ALPHA_HINTS)
@@ -369,6 +426,8 @@ class LegacyConverter:
                'texture_srgb': {'base': True, 'normal': False, 'mask': False}}
         if tint:
             obj['tint_colours'] = tint
+        if emissive:
+            obj['emissive'] = emissive
         if decal:
             obj.update({'surface': 'prop_decal', 'prop_decal': decal, 'blend': 'alpha', 'alpha_cutoff': -1,
                         'source_decal_template': graph,
@@ -380,8 +439,19 @@ class LegacyConverter:
         return rel
 
     # ---- meshes ----
-    def mesh(self, mesh_doc, mesh_obj):
+    def mesh(self, mesh_doc, mesh_obj, variation=0):
         rid = (mesh_obj.get('MeshSetResource') or {}).get('$resource')
+        guids = [((self.resolve(mesh_doc, r) or (None, {}))[1] or {}).get('$guid')
+                 for r in mesh_obj.get('Materials', [])] if variation else []
+        if any((variation, guid) in self.object_variations for guid in guids):
+            # Same geometry, the variant's materials.
+            key = (rid, variation)
+            if key not in self.meshes:
+                rel, _, positions, triangles = self.mesh(mesh_doc, mesh_obj)
+                sections = self.section_materials[rid]
+                self.meshes[key] = (rel, [self.material(mesh_doc, mesh_obj, i, n, variation) for i, n in sections],
+                                    positions, triangles)
+            return self.meshes[key]
         if rid in self.meshes: return self.meshes[rid]
         res = self.archive.resources.get(rid)
         if not res: raise ValueError('Mesh resource missing: ' + mesh_obj.get('Name', '?'))
@@ -391,6 +461,7 @@ class LegacyConverter:
         sections = mesh_sections(self.archive.data(res), geometry, self.game, getattr(self, 'skinned', False))
         if not sections: raise ValueError('Mesh has no drawable sections: ' + mesh_obj.get('Name', '?'))
         mats = [self.material(mesh_doc, mesh_obj, s['material'], s['name']) for s in sections]
+        self.section_materials[rid] = [(s['material'], s['name']) for s in sections]
         rel = 'meshes/frostbite/' + rid + '.amsh'
         verts, tris = write_mesh(self.assets / rel, sections)
         write_skin((self.assets / rel).with_suffix('.skin'), sections)
@@ -401,9 +472,10 @@ class LegacyConverter:
         self.meshes[rid] = (rel, mats, allpos.astype(np.float32), np.concatenate(allidx).reshape(-1, 3))
         return self.meshes[rid]
 
-    def place(self, places, mesh_ref, doc, matrix, source):
-        """Place a mesh; False when it is an invisible helper (a blocking volume or lighting blocker) the
-        game never draws, whose collision the caller places instead."""
+    def place(self, places, mesh_ref, doc, matrix, source, variation=0):
+        """Place a mesh (in the per-object variant `variation`, an ObjectVariation NameHash, when it has one);
+        False when it is an invisible helper (a blocking volume or lighting blocker) the game never draws, whose
+        collision the caller places instead."""
         found = self.resolve(doc, mesh_ref)
         if not found: raise ValueError('Mesh asset unresolved')
         mesh_doc, mesh_obj = found
@@ -412,7 +484,7 @@ class LegacyConverter:
         if INVISIBLE_HELPERS.search(name):
             self.counts['invisible_helpers'] = self.counts.get('invisible_helpers', 0) + 1
             return False
-        rel, mats, positions, triangles = self.mesh(mesh_doc, mesh_obj)
+        rel, mats, positions, triangles = self.mesh(mesh_doc, mesh_obj, variation)
         if not np.isfinite(matrix).all(): raise ValueError('Placement transform is not finite')
         tags = {'mesh': rel, 'source': mesh_obj.get('Name', '')}
         tags.update({f'material_{i}': m for i, m in enumerate(mats)})
@@ -555,7 +627,8 @@ class LegacyConverter:
             return bool(leaf) and not BFN_SKIPPED.search(leaf) and bfn_maps.keeps(leaf, self.subworlds, self.choice)
         return ref.get('AutoLoad', True) and not ref.get('InclusionSettings')
 
-    def walk(self, places, doc, obj, matrix, source, depth=0, stack=()):
+    def walk(self, places, doc, obj, matrix, source, depth=0, stack=(), variation=0):
+        """variation: the ObjectVariation NameHash an enclosing reference gives what it places (or 0)."""
         if depth > 32 or obj is None: return
         kind = obj.get('$type', '')
         key = (doc['guid'], obj.get('$guid') or id(obj))
@@ -565,7 +638,7 @@ class LegacyConverter:
             if kind in ENVIRONMENT_ROOTS:
                 for ref in obj.get('Objects', []) or []:
                     child = self.resolve(doc, ref)
-                    if child: self.walk(places, child[0], child[1], matrix, source, depth + 1, stack)
+                    if child: self.walk(places, child[0], child[1], matrix, source, depth + 1, stack, variation)
                 # Battle for Neighborville terrain layers list no objects; the terrain entity is
                 # only in the partition.
                 if self.game == 'bfn' and doc['objects'] and obj is doc['objects'][0]:
@@ -602,25 +675,27 @@ class LegacyConverter:
                 if not child: return
                 local = matrix @ transform(obj.get('BlueprintTransform', {}))
                 name = (obj.get('BundleName') or '').lower() or child[0].get('name') or source
-                self.walk(places, child[0], child[1], local, name if kind == 'SubWorldReferenceObjectData' else source, depth + 1, stack)
+                own = self.variation_hash(doc, obj.get('ObjectVariation')) if self.object_variations else 0
+                self.walk(places, child[0], child[1], local, name if kind == 'SubWorldReferenceObjectData' else source,
+                          depth + 1, stack, own or variation)
             elif kind == 'ObjectBlueprint':
                 child = self.resolve(doc, obj.get('Object'))
-                if child: self.walk(places, child[0], child[1], matrix, source, depth + 1, stack)
+                if child: self.walk(places, child[0], child[1], matrix, source, depth + 1, stack, variation)
             elif kind == 'StaticModelEntityData':
                 if not obj.get('Visible', True): self.counts['skipped_hidden'] += 1; return
                 at = matrix @ transform(obj.get('Transform', {}))
-                drawn = self.place(places, obj.get('Mesh'), doc, at, source)
+                drawn = self.place(places, obj.get('Mesh'), doc, at, source, variation)
                 if self.game == 'bfn': self.collision(places, doc, obj, at, source, fallback=None if drawn else obj.get('Mesh'))
             elif kind == 'StaticModelGroupEntityData':
                 at = matrix @ transform(obj.get('Transform', {}))
-                self.group(places, doc, obj, at, source)
+                self.group(places, doc, obj, at, source, variation)
                 if self.game == 'bfn': self.collision(places, doc, obj, at, source)
             elif kind == 'TerrainEntityData' and self.game == 'bfn':
                 self.terrain(places, doc, obj, matrix, source)
         except Exception as e:
             self.errors.append({'stage': 'placement', 'type': kind, 'source': source, 'error': str(e)})
 
-    def group(self, places, doc, obj, matrix, source):
+    def group(self, places, doc, obj, matrix, source, variation=0):
         members = obj.get('MemberDatas', []) or []
         physics = None
         expected = sum(m.get('InstanceCount', 0) for m in members if len(m.get('InstanceTransforms', []) or []) != m.get('InstanceCount', 0))
@@ -637,6 +712,9 @@ class LegacyConverter:
                 visible = member.get('Visible')
                 part_range = member.get('PhysicsPartRange') or {}
                 per = max(1, member.get('PhysicsPartCountPerInstance', 1))
+                # Per-instance variants: ObjectVariation NameHashes, one per instance (0: none).
+                instance_variations = [int(v or 0) if isinstance(v, (int, float)) else 0
+                                       for v in member.get('InstanceObjectVariation') or []]
                 for i in range(count):
                     if isinstance(visible, list) and len(visible) == count and not visible[i]:
                         self.counts['skipped_hidden'] += 1; continue
@@ -645,7 +723,8 @@ class LegacyConverter:
                         part = part_range.get('First', 0) + i * per
                         if part not in physics: raise ValueError(f'Physics instance {part} missing')
                         local = physics[part]
-                    self.place(places, member.get('MeshAsset'), doc, matrix @ local, source)
+                    own = instance_variations[i] if len(instance_variations) == count else 0
+                    self.place(places, member.get('MeshAsset'), doc, matrix @ local, source, own or variation)
             except Exception as e:
                 self.errors.append({'stage': 'group member', 'source': source, 'error': str(e)})
 

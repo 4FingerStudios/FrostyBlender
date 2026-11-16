@@ -43,6 +43,47 @@ def write_json(path, value):
             time.sleep(0.05)
 
 
+def physical_memory():
+    """Installed RAM in bytes (Windows), or None."""
+    if os.name != 'nt':
+        return None
+    import ctypes
+
+    class Status(ctypes.Structure):
+        _fields_ = [('length', ctypes.c_uint32), ('load', ctypes.c_uint32), ('total', ctypes.c_uint64),
+                    ('available', ctypes.c_uint64), ('page_total', ctypes.c_uint64), ('page_free', ctypes.c_uint64),
+                    ('virtual_total', ctypes.c_uint64), ('virtual_free', ctypes.c_uint64), ('extended', ctypes.c_uint64)]
+    status = Status(length=ctypes.sizeof(Status))
+    return status.total if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)) else None
+
+
+def texture_limit(size):
+    """The largest texture side for a --texture-size value ('auto' starts at 1024)."""
+    return 1024 if str(size).lower() == 'auto' else int(size)
+
+
+def texture_env(size):
+    """The texture decoder's environment for a --texture-size value. Auto keeps 1024 unless the decoded textures
+    would need more than an eighth of this PC's memory (Blender holds them all, and a render briefly holds them
+    twice); then the reader lowers the whole set to 512 or 256 (reader/main.cpp)."""
+    env = dict(os.environ, AURA_IMPORT_TEXTURE_SIZE=str(texture_limit(size)))
+    if str(size).lower() == 'auto':
+        total = physical_memory() or 16 << 30
+        env['AURA_IMPORT_TEXTURE_BUDGET_MB'] = str(max(1024, total // 8 >> 20))
+    return env
+
+
+def decoded_limit(textures):
+    """{'texture_limit', 'texture_limit_requested'} from the reader's textures.json, when Auto lowered the size."""
+    try:
+        info = json.loads((textures / 'textures.json').read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {}
+    if info.get('size_limit') and info.get('size_limit') != info.get('requested_limit'):
+        return {'texture_limit': info['size_limit'], 'texture_limit_requested': info['requested_limit']}
+    return {}
+
+
 def discover(args):
     sys.path.insert(0, str(args.tools))
     from editor_bridge import discover as find
@@ -117,7 +158,7 @@ def explorer(args):
         result = tool.export_text(args.game, args.dest)
     else:
         items = json.loads(args.items.read_text(encoding='utf-8'))
-        result = tool.export(args.game, items, args.reader, args.dest, args.texture_size)
+        result = tool.export(args.game, items, args.reader, args.dest, texture_limit(args.texture_size))
     write_json(args.out, dict(result, ok=True))
 
 
@@ -177,17 +218,18 @@ def cosmetics_import(args, tool='cosmetics.py'):
             raise ValueError('Battle for Neighborville needs its type name table (add-on preferences)')
         command += ['--names', args.bfn_types]
     run(command, 'Reading archives', 1)
-    env = dict(os.environ, AURA_IMPORT_TEXTURE_SIZE=str(args.texture_size))
-    run([args.reader, '--textures', exported, textures], 'Decoding textures', 2, (0, 3), env)
+    run([args.reader, '--textures', exported, textures], 'Decoding textures', 2, (0, 3), texture_env(args.texture_size))
     run([sys.executable, tools / tool, 'convert', '--export', exported, '--textures', textures,
          '--assets', assets, '--out', scene], 'Converting meshes', 3)
     report = json.loads(scene.with_suffix('.report.json').read_text(encoding='utf-8'))
+    limited = decoded_limit(textures)
     if not args.keep:
         shutil.rmtree(exported, ignore_errors=True)
         shutil.rmtree(textures, ignore_errors=True)
     progress('Import complete', 3)
     return {'ok': True, 'scene': str(scene), 'assets': str(assets), 'errors': len(report.get('errors', [])),
-            'meshes': report.get('meshes'), 'effects': report.get('effects'), 'clips': report.get('clips', [])}
+            'meshes': report.get('meshes'), 'effects': report.get('effects'), 'clips': report.get('clips', []),
+            **limited}
 
 
 def run_import(args):
@@ -220,8 +262,8 @@ def run_import(args):
              '--out', exported], 'Reading archives', 1)
     else:
         run([args.reader, game, args.mod, exported], 'Reading archives', 1)
-    env = dict(os.environ, AURA_IMPORT_TEXTURE_SIZE=str(args.texture_size))
-    run([args.reader, '--textures', exported, textures], 'Decoding textures', 2, (0, 3), env)
+    run([args.reader, '--textures', exported, textures], 'Decoding textures', 2, (0, 3), texture_env(args.texture_size))
+    limited = decoded_limit(textures)
     # Map settings reach the converters through their environment (tools/bfn_map_effects.py, convert.decals_on).
     settings = dict(os.environ, AURA_MAP_EFFECTS=args.effects, AURA_MAP_DECALS='0' if args.no_decals else '1')
     if bfn:
@@ -245,7 +287,8 @@ def run_import(args):
         shutil.rmtree(textures, ignore_errors=True)
     progress('Import complete', 3)
     return {'ok': True, 'scene': str(scene), 'assets': str(assets), 'errors': len(report.get('errors', [])),
-            'placements': report.get('placements'), 'meshes': report.get('meshes'), 'textures': report.get('textures')}
+            'placements': report.get('placements'), 'meshes': report.get('meshes'), 'textures': report.get('textures'),
+            **limited}
 
 
 def main():
@@ -262,7 +305,8 @@ def main():
     p.add_argument('--mod', type=Path)
     p.add_argument('--package')
     p.add_argument('--job', type=Path)
-    p.add_argument('--texture-size', type=int, default=1024)
+    p.add_argument('--texture-size', type=lambda v: v.lower() if v.lower() == 'auto' else str(int(v)), default='auto',
+                   help="largest texture side, or auto: 1024, lowered for maps too big for this PC's memory")
     p.add_argument('--keep', action='store_true')
     p.add_argument('--effects', choices=('none', 'ambient', 'all'), default='ambient',
                    help='import: map effects to place (all: also those gameplay starts)')

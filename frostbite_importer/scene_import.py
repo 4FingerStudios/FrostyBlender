@@ -19,7 +19,7 @@ import numpy as np
 from mathutils import Matrix, Vector
 
 from . import amsh
-from .materials import build_material
+from .materials import EMISSION_NODE, build_material
 
 AXIS = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], np.float32)
 AXIS4 = Matrix(((1, 0, 0, 0), (0, 0, -1, 0), (0, 1, 0, 0), (0, 0, 0, 1)))
@@ -36,6 +36,9 @@ BONE_AXES = Matrix(((0, 1, 0, 0), (1, 0, 0, 0), (0, 0, -1, 0), (0, 0, 0, 1)))
 # Strength of Blender's sky texture standing in for Battle for Neighborville's physical sky, beside the
 # scene's 2 W/m2 sun (tools/environment.py scales the game's lights the same way).
 PHYSICAL_SKY_STRENGTH = 0.25
+# Blender sun strength (W/m2) a full game sun gets; matches tools/environment.py BLENDER_SUN.
+BLENDER_SUN = 2.0
+MAX_EMISSION = 50.0  # strongest prop glow (scale_emission)
 MAX_SHADOW_LIGHTS = 32  # lights that keep their shadows on a map, beside the sun
 MAP_SHADOW_POOL = 1024  # MB of EEVEE shadow pool a map import asks for
 
@@ -93,6 +96,7 @@ class Importer:
         # Skinned map objects: armature data per skeleton, shared clip Actions, and how many were rigged/animated.
         self.rig_data, self.clip_actions = {}, {}
         self.rigged = self.animated = self.clip_length = 0
+        self.sun_lux = None  # Battle for Neighborville's physical sun, for emissive strengths
         self.warnings = []
         try:  # the optional game shaders (Garden Warfare 1 and 2 materials)
             self.game_shaders = bool(bpy.context.scene.frostbite.game_shaders)
@@ -450,13 +454,16 @@ class Importer:
                         count += 1
                     except (OSError, ValueError, KeyError) as error:
                         self.warnings.append('%s: %s' % (place.get('name'), error))
-                elif kind == 'frostbite_environment' and self.add_lighting:
-                    self.environment(context, root, place.get('values', {}))
+                elif kind == 'frostbite_environment':
+                    self.sun_lux = place.get('values', {}).get('sun_lux') or self.sun_lux
+                    if self.add_lighting:
+                        self.environment(context, root, place.get('values', {}))
                 elif kind == 'frostbite_light' and self.add_lighting:
                     self.light(place, root)
                     count += 1
         finally:
             wm.progress_end()
+        self.scale_emission()
         self.limit_shadows(root)
         for space in (a.spaces.active for w in wm.windows for a in w.screen.areas if a.type == 'VIEW_3D'):
             space.clip_end = max(space.clip_end, 10000.0)
@@ -470,6 +477,19 @@ class Importer:
         for warning in self.warnings[:200]:
             print('Frostbite import:', warning)
         return root
+
+    def scale_emission(self):
+        """Battle for Neighborville glow strengths (materials._emission): luminance in nits, scaled like the
+        lights (tools/environment.py scale_lights): a white surface under the game's sun is sun_lux / pi nits,
+        and under Blender's sun BLENDER_SUN / pi, so nits * BLENDER_SUN / sun_lux keeps the game's balance."""
+        factor = BLENDER_SUN / float(self.sun_lux or 5000.0)
+        for mat in self.materials.values():
+            nits = mat.get('frostbite_emissive_nits') if mat else None
+            node = mat.node_tree.nodes.get(EMISSION_NODE) if nits else None
+            if node is not None:
+                # A few props carry millions of nits (the game's exposure and bloom tame them); past
+                # MAX_EMISSION they would only blow out Blender's frame.
+                node.inputs['Strength'].default_value = round(min(float(nits) * factor, MAX_EMISSION), 4)
 
     def marker(self, place, root):
         """A gameplay marker (tools/markers.py) as a labelled empty, one collection per kind, not rendered."""
