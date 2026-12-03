@@ -92,8 +92,11 @@ def apply_clip(context, armature, clip, set_fps=True):
                 # Translation is an authored animation channel, including root motion
                 # and moving attachment bones. Magnitude is not a retargeting rule.
                 t = t_rest + Vector(channels['t']) if additive else Vector(channels['t'])
-            if 's' in channels and not additive:
-                s = Vector(channels['s'])
+            if 's' in channels:
+                # An additive clip stores scale as an offset from 1 (0 = unchanged): the cheek puff of a firing
+                # Peashooter is +1.7. Leaving it out keeps the moves that go with it (cheeks pushed out) but not
+                # the swelling, which wrecks the shape.
+                s = Vector(channels['s']) + Vector((1.0, 1.0, 1.0)) if additive else Vector(channels['s'])
             local = Matrix.Translation(t) @ q.to_matrix().to_4x4() @ Matrix.Diagonal(s.to_4d())
             world[b.name] = world[b.parent.name] @ local if b.parent else local
         pose = {}
