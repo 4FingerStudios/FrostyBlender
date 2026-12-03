@@ -54,6 +54,14 @@ def apply_clip(context, armature, clip, set_fps=True):
     matched = {by_lower[k.lower()] for f in frames[:1] for k in f if k.lower() in by_lower}
     if not matched:
         raise ValueError('None of the clip\'s bones are on %s; import the matching character first' % armature.name)
+    # A clip made for another character shares a few bone names (Spine1, Neck...) with this one; posing just
+    # those against the wrong hierarchy tangles the whole rig, so it is refused instead.
+    clip_bones = {k for k in frames[0] if k != 'AITrajectory'}
+    fitting = sum(1 for k in clip_bones if k.lower() in by_lower)
+    if clip_bones and fitting < 0.5 * len(clip_bones):
+        raise ValueError('%s is for another character: only %d of its %d bones are on %s. Pick that '
+                         "character's armature (import it rigged first)"
+                         % (clip.get('name') or 'This clip', fitting, len(clip_bones), armature.name))
     additive = clip.get('additive')
     # A facial clip keys only the face bones it drives, so it can play over a body clip.
     face_only = bool(clip.get('face_only'))

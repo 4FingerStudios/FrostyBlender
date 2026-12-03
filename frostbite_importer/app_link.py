@@ -362,14 +362,24 @@ def _press(operator):
 
 
 def _armature(scene, name, character):
+    """The armature the app's clips go on: the one picked in the app; else the character's own (by name or
+    rig file), the active one if several are; else the active armature; else the only one."""
     arms = [o for o in scene.objects if o.type == 'ARMATURE']
     if name:
         return next((o for o in arms if o.name == name), None)
     active = bpy.context.view_layer.objects.active
+    key = character.lower().replace(' ', '')
+
+    def owns(o):
+        rig = str(o.get('frostbite_rig', '')).lower().replace('\\', '/').rsplit('/', 1)[-1]
+        return bool(key) and (o.name.lower().replace(' ', '').split('.')[0] == key
+                              or rig.startswith(key + '.') or ('_' + key + '.') in rig or ('_' + key + '_') in rig)
+    own = [o for o in arms if owns(o)]
+    if own:
+        return active if active in own else own[0]
     if active in arms:
         return active
-    key = character.lower().replace(' ', '')
-    return next((o for o in arms if o.name.lower().replace(' ', '').split('.')[0] == key), arms[0] if len(arms) == 1 else None)
+    return arms[0] if len(arms) == 1 else None
 
 
 def tick():
