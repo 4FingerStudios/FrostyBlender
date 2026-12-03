@@ -107,11 +107,39 @@ def discover(game):
     playable = {c['id'] for c in cosmetics.discover(game)['characters']}
     for oid, entry in objects(game, kind, set(npcs) | playable).items():
         npcs.setdefault(oid, entry)
+    garden = garden_ops(game, kind)
+    if garden:
+        npcs.setdefault('gardenops_garden', garden)
     for entry in npcs.values():
         for items in entry['slots'].values():
             items.sort(key=lambda i: i['name'])
     order = {'Horde': 0, 'AI': 0, 'Boss': 1, 'Deployable': 2, 'Vehicle': 3, 'Ability': 4}
     return {'game': kind, 'characters': sorted(npcs.values(), key=lambda c: (c['team'], order.get(c['group'], 9), c['name']))}
+
+
+# The garden plants defend in Garden Ops: level props, not characters, so no folder of their own says what they are.
+GARDEN = re.compile(r'^(?:_pvz/)?worlds/(?:palms|whitebox)/(?:props|vegetation)/(?:capturegarden\w*|gardenops_garden\w*)_mesh$'
+                    r'|^levels_sandbox/level_shawbs_sandbox/gardenops/gardenops_\w*garden\w*_mesh$')
+
+
+def garden_ops(game, kind):
+    """The Garden Ops garden (bases, scarecrows, plots) as one entry, in its own Objective group."""
+    if kind not in ('gw1', 'gw2'):
+        return None
+    items = []
+    for name in sorted(n for n in _ebx_names(game, kind) if GARDEN.match(n)):
+        leaf = re.sub(r'_mesh$', '', name.rsplit('/', 1)[-1])
+        slot = 'scarecrow' if 'scarecrow' in leaf else 'garden'
+        label = title(re.sub(r'^(capturegarden_?|gardenops_)', '', leaf)) or title(leaf)
+        if any(i['name'] == label for _, i in items):
+            label = title(leaf)
+        items.append((slot, {'name': label, 'bundle': 'asset:' + name, 'asset': name, 'sb': '', 'character': 'gardenops_garden'}))
+    if not items:
+        return None
+    entry = {'name': 'Garden Ops Garden', 'id': 'gardenops_garden', 'team': 'Plants', 'group': 'Objective', 'slots': {}}
+    for slot, item in items:
+        entry['slots'].setdefault(slot, []).append(item)
+    return entry
 
 
 # Where skeleton-only characters live, and the group each folder means.

@@ -413,7 +413,19 @@ class Importer:
                     ob.matrix_world = AXIS4 @ Matrix(place['matrix']) @ AXIS4.inverted()
                     if tags.get('source'):
                         ob['frostbite_source'] = tags['source']
-                    if self.rig and tags.get('skin') and tags.get('skeleton') and kind == 'frostbite_mesh':
+                    if self.rig and tags.get('rigid_bone') and tags.get('skeleton') and kind == 'frostbite_mesh':
+                        try:
+                            rig, names = self.armature(context, tags['skeleton'], root)
+                            if tags['rigid_bone'] not in rig.data.bones:
+                                raise KeyError(tags['rigid_bone'])
+                            # A rigid piece, modelled in the bind pose: every vertex follows its one bone.
+                            group = ob.vertex_groups.new(name=tags['rigid_bone'])
+                            group.add(list(range(len(ob.data.vertices))), 1.0, 'REPLACE')
+                            ob.modifiers.new('Armature', 'ARMATURE').object = rig
+                            ob.parent = rig
+                        except (OSError, ValueError, KeyError) as error:
+                            self.warnings.append('%s: not rigged: %s' % (place.get('name'), error))
+                    elif self.rig and tags.get('skin') and tags.get('skeleton') and kind == 'frostbite_mesh':
                         try:
                             if tags.get('rig_instance'):
                                 self.place_rig(context, ob, tags, self.collection(root, tags.get('level_instance')))

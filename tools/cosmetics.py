@@ -26,7 +26,8 @@ import gw2
 GW1_EXE, GW2_EXE, BFN_EXE = 'PVZ.Main_Win64_Retail.exe', 'GW2.Main_Win64_Retail.exe', 'PVZBattleforNeighborville.exe'
 # Bundle names: team, character, slot, file. Slots that only hold textures or UI are skipped.
 PATTERNS = {
-    'gw1': re.compile(r'^(?:win32|xenon)/_pvz/animations/characters/(plants|zombies)/([^/]+)/(?:attachments/)?([^/]+)/([^/]+?)_unlockasset_bpb$'),
+    # Soldier Zombie keeps its Skinnedmeshproxy one folder deeper, in rigandmodel/maya/.
+    'gw1': re.compile(r'^(?:win32|xenon)/_pvz/animations/characters/(plants|zombies)/([^/]+)/(?:attachments/)?([^/]+)/(?:maya/)?([^/]+?)_unlockasset_bpb$'),
     'gw2': re.compile(r'^win32/characters/(plants|zombie)/playable/([^/]+)/([^/]+)/([^/]+?)_(?:att)?unlockasset_bpb$'),
     'bfn': re.compile(r'^win32/characters(?:_cu\d+)?/(plant|zombie)/playable/([^/]+)/([^/]+)/(?:[^/]+/)*([^/]+?)_(?:visualasset|unlockasset)_bpb$'),
 }
@@ -397,6 +398,66 @@ def clip_item(item):
     return {'name': item.get('clip') or item.get('name'), 'key': key, 'banks': banks or None}
 
 
+LOOSE_SKIP = re.compile(r'/(effects|textures|ui)/|_(bounds|lod\d*|proxyshadow|ragdoll\w*)_mesh$')
+
+
+def loose_meshes(game, characters):
+    """GW1 meshes in a character's folders that no unlock bundle carries: every class weapon and its upgrade
+    states (weapons/<class>/), Browncoat's bucket, cone and screen door with their damaged versions. They come
+    in by mesh name, as 'asset:' items, under the slot their folder names."""
+    import npcs
+    prefix = re.compile(r'^_pvz/animations/characters/(plants|zombies)/([^/]+)/(.+)/([^/]+)_mesh$')
+    for name in sorted(npcs._ebx_names(game, 'gw1')):
+        match = prefix.match(name)
+        if not match or LOOSE_SKIP.search(name):
+            continue
+        team, character, folder, leaf = match.groups()
+        entry = characters.get(character)
+        if entry is None:
+            continue
+        parts = folder.split('/')
+        parts = parts[1:] if parts[0] == 'attachments' else parts
+        slot = 'base' if parts[0] == 'rigandmodel' else parts[0]
+        if slot in SKIPPED_SLOTS:
+            continue
+        items = entry['slots'].setdefault(slot, [])
+        stems = {norm_stem(i['bundle']) for s in entry['slots'].values() for i in s}
+        if norm_stem(leaf) in stems:
+            continue  # its unlock bundle is listed already
+        label = re.sub(r'^%s_' % re.escape(character), '', leaf)
+        label = re.sub(r'^(?:%s|%s)_?' % (re.escape(slot), re.escape(slot.rstrip('s'))), '', label) or leaf
+        label = title(label)
+        if slot == 'weapons' and len(parts) > 1 and parts[1] not in label.lower():
+            label = '%s %s' % (title(parts[1]), label)
+        if any(i['name'] == label for i in items):
+            label = title(leaf)
+        items.append({'name': label, 'bundle': 'asset:' + name, 'asset': name, 'sb': '', 'character': character})
+
+
+STATIC_ENTRIES = {'gardenops_garden'}  # npcs.garden_ops()
+RIGID_BONES = (('/hats/', ('Head_Prop', 'Head')), ('/headprops/', ('Head_Prop', 'Head')),
+               ('/face', ('Face_Prop', 'Head_Prop', 'Head')), ('/mouthprops/', ('Face_Prop', 'Jaw', 'Head')),
+               ('/armor/', ('Hips_Prop', 'Hips')), ('/righthandprops/', ('RightHand_Prop', 'RightHandProp', 'RightHand')),
+               ('/lefthandprops/', ('LeftHand_Prop', 'LeftHandProp', 'LeftHand')),
+               ('/weapons/', ('Wep_Root', 'Weapon', 'RightHand_Prop', 'RightHand')),
+               ('/backpack', ('Back_Prop', 'Spine2_Prop', 'Spine2', 'Spine')), ('', ('Hips_Prop', 'Hips')))
+
+
+def rigid_bone(mesh_name, bones):
+    """The bone a rigid piece hangs on, by the folder it is kept in."""
+    name = mesh_name.lower()
+    for folder, choices in RIGID_BONES:
+        if folder in name:
+            return next((b for b in choices if b in bones), None)
+    return None
+
+
+def norm_stem(bundle):
+    """A bundle or mesh name reduced to its file stem, for matching unlock bundles to their meshes."""
+    stem = bundle.lower().rsplit('/', 1)[-1]
+    return re.sub(r'(_unlockasset_bpb|_mesh)$', '', stem)
+
+
 def discover(game, extras=False):
     """Characters and their cosmetic slots. With `extras`, also tattoos and emotes (emotes read the animation
     clip index, slow the first time on an install)."""
@@ -428,6 +489,8 @@ def discover(game, extras=False):
         team = 'Plants' if team.startswith('plant') else 'Zombies'
         entry = characters.setdefault(character, {'name': title(character), 'id': character, 'team': team, 'slots': {}})
         entry['slots'].setdefault(slot, []).append({'name': title(item) or title(stem), 'bundle': name, 'sb': sb})
+    if kind == 'gw1':
+        loose_meshes(game, characters)
     for character, items in (emotes(game, kind) if extras else {}).items():
         if character in characters and items:
             items.sort(key=lambda i: (i['order'], i['name']))
@@ -581,7 +644,7 @@ def with_head(game, kind, items):
     if kind not in ('gw1', 'gw2'):
         return items
     chosen = {(i.get('bundle') or '').lower() for i in items}
-    wanted = {c for c in (item_character(kind, i) for i in items if not i.get('character')) if c}
+    wanted = {c for c in (item_character(kind, i) for i in items) if c}
     if not wanted:
         return items
     added = []
@@ -798,6 +861,11 @@ def convert(export_dir, textures, assets, out):
         tags = {'mesh': rel, 'source': obj.get('Name', asset['name']), 'level_instance': label, 'profile': kind}
         skin = (Path(assets) / rel).with_suffix('.skin')
         character = item_character(kind, item) if item else character_of(kind, asset.get('bundle') or '')
+        if character in STATIC_ENTRIES:
+            character = None  # level props listed with the NPCs: placed as they are, no skeleton
+        elif not character and kind == 'gw1':  # a piece brought in by mesh name: the folder it is kept in
+            folder = re.match(r'^_pvz/animations/characters/(?:plants|zombies)/([^/]+)/', asset['name'].lower())
+            character = folder.group(1) if folder else None
         problems = []
         for key, rig in (rigs_of(character, asset['name']) if character and skin.is_file() else []):
             try:
@@ -814,6 +882,15 @@ def convert(export_dir, textures, assets, out):
         else:
             if problems:
                 errors.append({'stage': 'skin', 'name': asset['name'], 'error': problems[0]})
+            elif character and not skin.is_file() and (inventory.get('skeletons') or {}).get(character):
+                # A rigid piece (GW1 hats, the screen door, class weapons): modelled in the bind pose and carried
+                # by one bone, the prop bone the game hangs it on.
+                for key, rig in rigs_of(character, asset['name']):
+                    bone = rigid_bone(asset['name'], {b['name'] for b in rig.bones})
+                    if bone:
+                        tags.update(rigid_bone=bone, skeleton=rig_file(key))
+                        used.add(key)
+                        break
         tags.update({'material_%d' % i: m for i, m in enumerate(materials)})
         places.append({'kind': 'frostbite_mesh', 'name': asset['name'].split('/')[-1], 'matrix': identity,
                        'tags': tags, 'values': {'collision': 0}})
