@@ -574,9 +574,34 @@ def gw_export(game, kind, items, output):
     return inventory
 
 
+def with_head(game, kind, items):
+    """`items` plus each playable GW1/GW2 character's head when none was picked: GW2's head slot, GW1's
+    Skinnedmeshproxy (the zombies' head and hands). Costumes and headprops are made to sit on it, so without it
+    a character comes in headless."""
+    if kind not in ('gw1', 'gw2'):
+        return items
+    chosen = {(i.get('bundle') or '').lower() for i in items}
+    wanted = {c for c in (item_character(kind, i) for i in items if not i.get('character')) if c}
+    if not wanted:
+        return items
+    added = []
+    for character in discover(game)['characters']:
+        if character['id'] not in wanted:
+            continue
+        for slot, pick in (('head', None), ('base', 'skinnedmeshproxy')):
+            pieces = character['slots'].get(slot) or []
+            if not pieces or any(p['bundle'].lower() in chosen for p in pieces):
+                continue
+            head = next((p for p in pieces if pick and pick in p['bundle'].lower()), None) if pick else \
+                next((p for p in pieces if p['name'].lower().startswith('default')), pieces[0])
+            if head:
+                added.append(dict(head, auto=True))
+    return items + added
+
+
 def export(game, items, output, names=None):
-    items = [_with_asset(i) for i in items]
     kind = game_kind(game)
+    items = with_head(game, kind, [_with_asset(i) for i in items])
     meshes = [i for i in items if not clip_item(i)]
     if len(meshes) < len(items):  # emotes are decoded from the animation banks at conversion
         inventory = export(game, meshes, output, names) if meshes else {

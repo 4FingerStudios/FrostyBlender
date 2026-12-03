@@ -173,14 +173,23 @@ def _poll():
                 clips.append(animation_import.load_clip(path))
             except Exception as error:
                 problems.append(str(error))
-        # Body clips first: face clips then play over the first of them.
-        clips.sort(key=lambda c: bool(c.get('face_only')))
+        # Body clips first (the idle added for lone overlays before all), then overlays (additive) played on the
+        # first body clip, or on the clip the armature already plays; face clips last, over the first clip.
+        clips.sort(key=lambda c: (not c.get('base_only'), bool(c.get('face_only')), bool(c.get('additive'))))
+        current = armature.animation_data.action if armature.animation_data else None
+        playing = current if animation_import.is_body(current) else None
+        body = None
         for clip in clips:
             try:
                 if clip.get('face_only') and first:
                     armature.animation_data.action = first
-                action, matched = animation_import.apply_clip(context, armature, clip, set_fps)
+                action, matched = animation_import.apply_clip(context, armature, clip, set_fps,
+                                                              base=(body or playing) if clip.get('additive') else None)
                 action.use_fake_user = True
+                if body is None and not clip.get('additive') and not clip.get('face_only'):
+                    body = action
+                if clip.get('base_only'):
+                    continue  # only the pose for the overlays; one of them is shown
                 first = first or action
                 done += 1
             except Exception as error:

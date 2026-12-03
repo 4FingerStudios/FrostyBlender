@@ -421,6 +421,12 @@ class Importer:
                                 self.bind(context, ob, tags, root)
                         except (OSError, ValueError, KeyError, IndexError) as error:
                             self.warnings.append('%s: not rigged: %s' % (place.get('name'), error))
+                        # The head that comes along with a lone costume or headprop, when the character in the
+                        # scene already wears it.
+                        if ob.parent and tags.get('source') and any(
+                                c is not ob and c.get('frostbite_source') == tags['source'] for c in ob.parent.children):
+                            bpy.data.objects.remove(ob)
+                            continue
                     if kind == 'frostbite_collision':
                         if collision_root is None:
                             collision_root = bpy.data.collections.new(root.name + ' collision')

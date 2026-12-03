@@ -9,6 +9,7 @@ A facial clip (face_only) keys just the face bones. On a character already playi
 keys are also written into that body Action, looping, so face and body play together.
 """
 import json
+import re
 from pathlib import Path
 
 import bpy
@@ -36,8 +37,46 @@ def _order(bones):
     return out
 
 
-def apply_clip(context, armature, clip, set_fps=True):
-    """Create an Action on `armature` from a decoded clip dict; returns (action, matched bone count)."""
+def is_body(action):
+    """A full-body clip of ours, which overlay (additive) clips can play on."""
+    return bool(action and action.get('frostbite_clip') is not None and not action.get('frostbite_face')
+                and not action.get('frostbite_additive'))
+
+
+def _base_locals(action, bones, rest, count):
+    """`count` frames of `action` (cycling) as {bone: (t, q, s)}, each bone relative to its parent in Frostbite
+    space: the pose an overlay clip's offsets are added to."""
+    from . import rig_tools
+    curves = {}
+    for fc in rig_tools._fcurves(action):
+        m = re.match(r'pose\.bones\["(.+)"\]\.(location|rotation_quaternion|scale)$', fc.data_path)
+        if m:
+            curves[(m.group(1), m.group(2), fc.array_index)] = fc
+    start, end = action.frame_range
+    length = max(1, int(round(end - start)) + 1)
+    out = []
+    for index in range(count):
+        frame = start + index % length
+
+        def value(name, prop, size, default):
+            return [curves[(name, prop, i)].evaluate(frame) if (name, prop, i) in curves else default[i]
+                    for i in range(size)]
+        world, fb, local = {}, {}, {}
+        for b in bones:
+            basis = Matrix.LocRotScale(Vector(value(b.name, 'location', 3, (0, 0, 0))),
+                                       Quaternion(value(b.name, 'rotation_quaternion', 4, (1, 0, 0, 0))).normalized(),
+                                       Vector(value(b.name, 'scale', 3, (1, 1, 1))))
+            p = b.parent
+            world[b.name] = (world[p.name] @ rest[p.name].inverted() @ rest[b.name] if p else rest[b.name]) @ basis
+            fb[b.name] = AXIS4_INV @ world[b.name] @ BONE_AXES_INV
+            local[b.name] = (fb[p.name].inverted() @ fb[b.name] if p else fb[b.name]).decompose()
+        out.append(local)
+    return out
+
+
+def apply_clip(context, armature, clip, set_fps=True, base=None):
+    """Create an Action on `armature` from a decoded clip dict; returns (action, matched bone count). An overlay
+    (additive) clip is added onto `base`, an Action of a body clip, when given; else onto the rest pose."""
     # Only the game skeleton: a control rig's bones (CTRL_, IK_) are animated through the rig, not by clips.
     bones = _order([b for b in armature.data.bones
                     if not (b.name.startswith(('CTRL_', 'IK_')) or b.get('frostbite_control'))])
@@ -66,6 +105,8 @@ def apply_clip(context, armature, clip, set_fps=True):
     # A facial clip keys only the face bones it drives, so it can play over a body clip.
     face_only = bool(clip.get('face_only'))
     keyed = [b for b in bones if b.name in matched] if face_only else bones
+    base_name = base.get('frostbite_clip') if additive and not face_only and is_body(base) else None
+    base_poses = _base_locals(base, bones, rest, len(frames)) if base_name is not None else None
 
     armature.animation_data_create()
     body = armature.animation_data.action if face_only else None
@@ -82,9 +123,12 @@ def apply_clip(context, armature, clip, set_fps=True):
         pose = {by_lower[k.lower()]: v for k, v in frame.items() if k.lower() in by_lower}
         world = {}
         for b in bones:
-            t_rest, q_rest = rest_local[b.name]
+            if base_poses:
+                t_rest, q_rest, s_rest = base_poses[index][b.name]
+            else:
+                (t_rest, q_rest), s_rest = rest_local[b.name], Vector((1.0, 1.0, 1.0))
             channels = pose.get(b.name, {})
-            t, q, s = t_rest, q_rest, Vector((1.0, 1.0, 1.0))
+            t, q, s = t_rest, q_rest, s_rest
             if 'r' in channels:
                 x, y, z, w = channels['r']
                 q = q_rest @ Quaternion((w, x, y, z)) if additive else Quaternion((w, x, y, z))
@@ -96,7 +140,10 @@ def apply_clip(context, armature, clip, set_fps=True):
                 # An additive clip stores scale as an offset from 1 (0 = unchanged): the cheek puff of a firing
                 # Peashooter is +1.7. Leaving it out keeps the moves that go with it (cheeks pushed out) but not
                 # the swelling, which wrecks the shape.
-                s = Vector(channels['s']) + Vector((1.0, 1.0, 1.0)) if additive else Vector(channels['s'])
+                if additive:
+                    s = Vector([a * (1.0 + d) for a, d in zip(s_rest, channels['s'])])
+                else:
+                    s = Vector(channels['s'])
             local = Matrix.Translation(t) @ q.to_matrix().to_4x4() @ Matrix.Diagonal(s.to_4d())
             world[b.name] = world[b.parent.name] @ local if b.parent else local
         pose = {}
@@ -116,6 +163,9 @@ def apply_clip(context, armature, clip, set_fps=True):
     action['frostbite_clip'] = clip.get('name', '')
     action['frostbite_fps'] = fps
     action['frostbite_face'] = int(face_only)
+    action['frostbite_additive'] = int(bool(additive) and base_name is None)  # a bare overlay, not a body pose
+    if base_name is not None:
+        action['frostbite_base'] = base_name
     if body is not None:
         # The character already plays a body clip: the face keys go into it too, looping over its length.
         action.use_fake_user = True  # kept on its own as well, for the NLA

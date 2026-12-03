@@ -254,12 +254,38 @@ def discover(game):
     return with_models(result)
 
 
+BASE_SKIP = ('rare', 'face', 'lowg', 'turret', 'rooted', 'menu', 'layer', 'fly', 'pelvis')
+
+
+def base_clip(game, items):
+    """When every picked clip is an overlay (additive: fire, hit reactions, leans), the character's idle, for the
+    overlays to play on. On their own they move only what they change and leave the body in its bind pose."""
+    keys = {i['key'] for i in items}
+    for character in discover(game)['characters']:
+        clips = character['clips']
+        picked = [c for c in clips if c['key'] in keys]
+        if not picked:
+            continue
+        if not all(c.get('additive') and not c.get('face_only') for c in picked):
+            return None
+        body = [c for c in clips if not (c.get('additive') or c.get('face') or c.get('face_only'))]
+
+        def rank(c):
+            n = c['name'].lower()
+            return (any(w in n for w in BASE_SKIP), 'idle' not in n, not n.endswith(('idle_anim', '_idle')), len(n))
+        return min(body, key=rank, default=None)
+    return None
+
+
 def export(game, items, out):
     kind = game_kind(game)
     dbs = {}
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     written, errors = [], []
+    base = base_clip(game, items)
+    if base:
+        items = [dict(base, base_only=True)] + list(items)
     for item in items:
         group = item.get('banks')
         if group not in dbs:
@@ -277,6 +303,8 @@ def export(game, items, out):
         face, face_only = face_kind(clip['name'], db.channels(anim, kind)[0])
         clip.update(format='aura-frostbite-animation', version=1, name=clean(clip['name']), game=kind,
                     face=face, face_only=face_only)
+        if item.get('base_only'):
+            clip['base_only'] = True  # added as the pose the picked overlays play on
         path = out / (re.sub(r'[^\w.-]+', '_', clip['name'])[:80] + '.json')
         path.write_text(json.dumps(clip), encoding='utf-8')
         written.append(str(path))
