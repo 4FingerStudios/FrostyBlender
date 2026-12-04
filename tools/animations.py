@@ -185,7 +185,7 @@ def with_models(result):
 FACE_BONE = re.compile(r'face|eye|brow|lid|mouth|cheek|jaw|lip|nose|nostril|tongue|teeth|tooth', re.I)
 BODY_BONE = re.compile(r'^(hips|pelvis|spine|trajectory|connect|root|reference)', re.I)
 FACE_CLIP = re.compile(r'face|mouth|talk|lip|blink|viseme', re.I)
-INDEX_VERSION = 3  # 3: additive from the clip controller's Modes
+INDEX_VERSION = 4  # 3: additive from the clip controller's Modes; 4: aim blends' forward clip named _Aim_Fwd
 
 
 def face_kind(name, ordered):
@@ -211,6 +211,42 @@ def sharing_rigs(db, anim, rig):
             continue
         if db._contains(root, target['__guid']) or (layouts and layouts <= set(root.get('LayoutAssets') or [])):
             out.append(r)
+    return out
+
+
+AIM_DIRECTION = re.compile(r'^(.+?)_Aim_(?:Up|Down|Dwn|Left|Right|Front|UpLeft|UpRight|DownLeft|DownRight)(?:_\w+)?$', re.I)
+
+
+def aim_centres(db):
+    """(clip guid, name) of the forward pose of aim blends without an _Aim_Fwd clip. Soldier's aim blend has
+    Soldier_Primary_Aim_Fwd, but Scientist's, Engineer's, Peashooter's and others use their idle layer
+    (Scientist_Idle_Layer_Body) as the middle of the eight directions, so it is also listed as Scientist_Primary_Aim_Fwd."""
+    out = []
+    for blend in db.objects.values():
+        if blend['__type'] != 'BlendSpace':
+            continue
+        controllers = []
+
+        def walk(v):
+            if isinstance(v, str):
+                o = db.get(v)
+                if o is not None and o['__type'] in ('ClipControllerAsset', 'ClipControllerData') and o not in controllers:
+                    controllers.append(o)
+            elif isinstance(v, list):
+                for x in v:
+                    walk(x)
+            elif isinstance(v, dict):
+                for k, x in v.items():
+                    if not k.startswith('__'):
+                        walk(x)
+        walk(blend)
+        aims = [AIM_DIRECTION.match(c.get('__name') or '') for c in controllers]
+        prefixes = {m.group(1) for m in aims if m}
+        others = [c for c, m in zip(controllers, aims) if not m]
+        anim = next((a for a in [others[0].get('Anim')] + list(others[0].get('Anims') or []) if db.get(a)), None) if others else None
+        if (len(prefixes) == 1 and sum(1 for m in aims if m) >= 4 and len(others) == 1 and anim
+                and '_aim_' not in (others[0].get('__name') or '').lower()):  # Gargantuar_Secondary_Aim_Forward
+            out.append((anim, prefixes.pop() + '_Aim_Fwd'))
     return out
 
 
@@ -244,6 +280,19 @@ def discover(game):
                 entry['clips'].append({'name': name, 'key': anim['__guid'], 'frames': anim.get('NumKeys', 0),
                                        'fps': fps, 'additive': db.is_additive(anim), 'banks': group,
                                        'face': face, 'face_only': face_only})
+        for key, alias in aim_centres(db):
+            anim = db.get(key)
+            rig = None
+            try:
+                rig = db.channels(anim, kind)[1]
+            except (ValueError, KeyError, IndexError, TypeError):
+                pass
+            entry = characters.get((rig or {}).get('__name'))
+            source = clean(db.clip_name(anim))
+            match = next((c for c in (entry or {}).get('clips', []) if c['name'] == source), None)
+            if match and alias.lower() not in entry['seen']:
+                entry['seen'].add(alias.lower())
+                entry['clips'].append(dict(match, name=alias, alias_of=source))
     for entry in characters.values():
         entry.pop('seen')
     result = {'index': INDEX_VERSION, 'game': kind, 'level': 'all levels' if kind == 'gw1' else level_for(game, kind),
@@ -301,7 +350,10 @@ def export(game, items, out):
             errors.append({'clip': item.get('name'), 'error': str(error)})
             continue
         face, face_only = face_kind(clip['name'], db.channels(anim, kind)[0])
-        clip.update(format='aura-frostbite-animation', version=1, name=clean(clip['name']), game=kind,
+        name = clean(clip['name'])
+        if (item.get('name') or '').endswith('_Aim_Fwd') and item['name'] != name:
+            name = item['name']  # an aim blend's forward pose, listed under its own name (aim_centres)
+        clip.update(format='aura-frostbite-animation', version=1, name=name, game=kind,
                     face=face, face_only=face_only)
         if item.get('base_only'):
             clip['base_only'] = True  # added as the pose the picked overlays play on
