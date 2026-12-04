@@ -75,7 +75,13 @@ def item_character(kind, item):
     """The character whose skeleton an item binds to: its own (NPCs name it) or its bundle's."""
     if kind == 'gw1' and '/browncoatzombie/costumes/browncoatzombie_costumedisco' in (item.get('bundle') or '').lower():
         return 'discozombie'  # Shares Browncoat's folder, but has its own authored bind pose.
-    return item.get('character') or character_of(kind, item.get('bundle') or '')
+    bundle = (item.get('bundle') or '').lower()
+    if item.get('character') or character_of(kind, bundle):
+        return item.get('character') or character_of(kind, bundle)
+    # A piece brought in by mesh name ('asset:_pvz/animations/characters/zombies/<character>/...'): its folder,
+    # since the Blender panel passes on only name, slot, bundle and sb.
+    folder = re.match(r'^asset:_pvz/animations/characters/(?:plants|zombies)/([^/]+)/', bundle) if kind == 'gw1' else None
+    return folder.group(1) if folder else None
 
 
 # NPCs whose skeleton sits in another character's folder: tried in order after their own.
@@ -452,6 +458,59 @@ def rigid_bone(mesh_name, bones):
     return None
 
 
+# The default look: the default costume (or body, or head), with the head, weapon, backpack and other required
+# parts of the same name, else the plain default of each. Hats, face props and arms are optional and left out.
+LOOK_MAIN = ('body', 'costume', 'costumes', 'heads')
+LOOK_PARTS = ('base', 'head', 'heads', 'body', 'weapon', 'weapons', 'backpack', 'backpacks', 'sphere', 'cape', 'jackhammer')
+# Characters with no piece named default: the look they start with in the game.
+LOOK_PREFER = {'allstarzombie': 'football', 'engineerzombie': 'construction', 'citron': 'citrus', 'superhero': 'captainbrainz'}
+LOOK_NOISE = ('skinnedmeshproxy', 'rigandmodel', 'unlockasset', 'costume', 'weapon', 'backpack', 'body', 'head', 'default')
+
+
+def look_key(name, character):
+    """'Costumebaseball' -> 'baseball', 'Headfire' -> 'fire', 'Skinnedmeshproxy' -> '' (the default)."""
+    k = re.sub(r'[^a-z]', '', name.lower())
+    for word in sorted({character, re.sub(r'zombie$', '', character)} | set(LOOK_NOISE), key=len, reverse=True):
+        if len(word) >= 3:
+            k = k.replace(word, '')
+    return k
+
+
+def default_look(character):
+    """Bundles of a character's default look, from its discovered slots."""
+    slots, cid = character['slots'], character['id']
+
+    def usable(items):  # Endless Giant copies and pieces brought in by mesh name are never the default
+        return [i for i in items if 'endlessgiant' not in i['bundle'].lower() and not i['bundle'].lower().startswith('asset:')]
+
+    def plain(items, want=''):
+        by_key = {}
+        found = usable(items) or [i for i in items if 'endlessgiant' not in i['bundle'].lower()]
+        for i in found:
+            by_key.setdefault(look_key(i['name'], cid), i)
+        if want in by_key:
+            return by_key[want]
+        prefer = LOOK_PREFER.get(cid, '')
+        # A plain default; else one named default; else the known default look; else the plainest name, as themed
+        # variants add words to it.
+        return min(by_key.items(), key=lambda kv: (kv[0] != '', 'default' not in kv[1]['name'].lower(),
+                                                   not (prefer and prefer in kv[0]), len(kv[0]), kv[0]))[1] \
+            if by_key else None
+
+    main = next((s for s in LOOK_MAIN if usable(slots.get(s, []))), None)
+    if main is None:
+        return []
+    first = plain(slots[main])
+    chosen = [first]
+    want = look_key(first['name'], cid)
+    for slot in LOOK_PARTS:
+        if slot != main and slot in slots:
+            part = plain(slots[slot], want)
+            if part:
+                chosen.append(part)
+    return [i['bundle'] for i in chosen]
+
+
 def norm_stem(bundle):
     """A bundle or mesh name reduced to its file stem, for matching unlock bundles to their meshes."""
     stem = bundle.lower().rsplit('/', 1)[-1]
@@ -499,6 +558,7 @@ def discover(game, extras=False):
         for slot, items in entry['slots'].items():
             if slot != 'emotes':
                 items.sort(key=lambda i: i['name'])
+        entry['default'] = default_look(entry)  # what the app ticks when Auto default look is on
     return {'game': kind, 'characters': sorted(characters.values(), key=lambda c: (c['team'], c['name']))}
 
 
@@ -859,7 +919,9 @@ def convert(export_dir, textures, assets, out):
             errors.append({'stage': 'mesh', 'name': asset['name'], 'error': str(error)})
             return
         tags = {'mesh': rel, 'source': obj.get('Name', asset['name']), 'level_instance': label, 'profile': kind}
-        skin = (Path(assets) / rel).with_suffix('.skin')
+        if item and item.get('auto'):
+            tags['auto'] = 1  # added by with_head: dropped on import when the character already wears it
+        skin =(Path(assets) / rel).with_suffix('.skin')
         character = item_character(kind, item) if item else character_of(kind, asset.get('bundle') or '')
         if character in STATIC_ENTRIES:
             character = None  # level props listed with the NPCs: placed as they are, no skeleton

@@ -131,7 +131,9 @@ def mesh_sections(archive, resource, skinned=False):
         triangles, first, offset, vertices = struct.unpack_from('<4I', data, at + 24 - shift)
         if not vertices or not triangles:
             continue
-        if data[at + 41 - shift] != 3:
+        # 3 TriangleList; 9 TrianglePatch, a tessellated list with the same three indices per triangle (GW2 Scuba
+        # Soldier's glass).
+        if data[at + 41 - shift] not in (3, 9):
             raise ValueError('GW2 section does not contain triangle primitives')
         declaration = at + 52 - shift
         elements, streams = data[declaration + 72:declaration + 74]

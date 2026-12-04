@@ -339,6 +339,7 @@ public partial class MainViewModel : ObservableObject
             _ = LoadItemIcons(Game, value);
         }
         ItemSearch = "";
+        ApplyDefaultLook(value);
         BuildRows();
     }
 

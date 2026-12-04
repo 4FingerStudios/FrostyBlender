@@ -201,6 +201,8 @@
                     <CheckBox Content="Pro rig (animator controls)" IsChecked="{Binding ProRig}" IsVisible="{Binding IsCharacterLike}"
                               IsEnabled="{Binding Rig}" Margin="22,0,0,0"
                               ToolTip.Tip="Adds FK/IK controls, eye aim and bone groups on top of the game skeleton. Game animations still import onto it." />
+                    <CheckBox Content="Auto-apply default look" IsChecked="{Binding AutoDefaultLook}" IsVisible="{Binding IsCharacterLike}"
+                              ToolTip.Tip="Opening a plant or zombie ticks its default look (costume, head, weapon, backpack...) when nothing is ticked yet." />
                     <CheckBox Content="Spawn at the 3D cursor" IsChecked="{Binding SpawnAtCursor}" IsVisible="{Binding ShowCursorOption}" />
                     <StackPanel Spacing="8" IsVisible="{Binding IsMaps}">
                       <TextBlock Text="Map settings" Classes="muted" FontSize="11.5" />
@@ -261,6 +263,8 @@
                     <TextBlock Classes="eyebrow" Text="{Binding ItemsHeader}" VerticalAlignment="Center" />
                     <Border Grid.Column="1" CornerRadius="3" ClipToBounds="True">
                       <StackPanel Orientation="Horizontal">
+                        <Button Classes="seg" Content="Default look" Command="{Binding DefaultLookCommand}" IsVisible="{Binding HasDefaultLook}"
+                                ToolTip.Tip="Tick just this character's default costume, head and weapons" />
                         <Button Classes="seg" Content="Select all" Command="{Binding SelectAllCommand}" />
                         <Button Classes="seg" Content="Clear" Command="{Binding SelectNoneCommand}" />
                       </StackPanel>
@@ -705,6 +709,15 @@
               <TextBlock Classes="h1" Text="Settings" />
               <TextBlock Classes="muted" FontSize="13" Text="How FrostyBlender finds Blender and your games." />
             </StackPanel>
+
+            <Border Classes="card">
+              <StackPanel Spacing="14">
+                <TextBlock Classes="eyebrow" Text="CHARACTERS" />
+                <CheckBox Content="Auto-apply default look" IsChecked="{Binding AutoDefaultLook}" />
+                <TextBlock Classes="muted" TextWrapping="Wrap"
+                           Text="Opening a plant or zombie ticks its default look: costume, head, weapon and backpack. The Default look button above the item list does the same at any time." />
+              </StackPanel>
+            </Border>
 
             <Border Classes="card">
               <StackPanel Spacing="14">
