@@ -85,7 +85,7 @@ def item_character(kind, item):
 
 
 # NPCs whose skeleton sits in another character's folder: tried in order after their own.
-SKELETON_FALLBACKS = {'browncoat': ['browncoatzombie'], 'berzerkerzombie': ['browncoatzombie'],
+SKELETON_FALLBACKS = {'browncoat': ['browncoatzombie'], 'berzerkerzombie': ['allstarzombie', 'browncoatzombie'],
                       'gravedigger': ['browncoatzombie'],
                       'goop_shroom': ['fume_shroom'], 'peashooter_turret_fire': ['peashooter_turret_cannon'],
                       'peashooter_turret_ice': ['peashooter_turret_cannon'],
