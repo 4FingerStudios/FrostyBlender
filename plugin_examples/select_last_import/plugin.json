@@ -1,0 +1,7 @@
+{
+ "name": "Select last import",
+ "version": "1.0.0",
+ "author": "4FingerStudios",
+ "description": "Remembers what each import added and gives you a button to select it again.",
+ "api": 1
+}
