@@ -371,6 +371,7 @@ public partial class MainViewModel
                 "--texture-size", TextureSize);
             var written = result["written"]?.AsArray().Count ?? 0;
             var errors = result["errors"]?.AsArray() ?? new JsonArray();
+            if (written > 0) CountExport();
             ExplorerStatus = $"Saved {written} file{(written == 1 ? "" : "s")} to {ExplorerDest}" +
                 (errors.Count > 0 ? $". {errors.Count} couldn't be exported: {errors[0]?["name"]} ({errors[0]?["error"]})" : ".");
         }

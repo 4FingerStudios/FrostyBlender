@@ -175,7 +175,7 @@ def main():
         names = z.namelist()
     for need in ('bin/aura_frostbite_reader.exe', 'tools/gw2.py', 'tools/npcs.py', 'tools/editor_bridge.py', 'tools/icons.py', 'tools/effects.py', 'tools/explorer.py', 'tools/rig_models.json',
                  'tools/archive_parallel.py', 'tools/gw_water.py',
-                 'app_link.py', 'addon_update.py', '__init__.py', 'LICENSE'):
+                 'app_link.py', 'addon_update.py', 'addon_patch.py', 'plugins.py', '__init__.py', 'LICENSE'):
         if need not in names:
             raise SystemExit('Release is missing ' + need)
     leaked = [n for n in names if n.split('/')[0] in DEV_ONLY or n.startswith('tools/') and n.split('/')[-1] in DEV_TOOLS]

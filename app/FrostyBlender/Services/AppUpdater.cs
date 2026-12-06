@@ -109,6 +109,54 @@ public sealed class AppUpdater
         }
     }
 
+    public const string PatchesUrl = "https://raw.githubusercontent.com/4FingerStudios/FrostyBlender/";
+    private static readonly Regex PatchPath = new(@"^(tools/[A-Za-z0-9_]+\.(py|json)|frostbite_importer/[A-Za-z0-9_]+\.py)$",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>patches/&lt;version&gt;.json for the installed add-on (written by patch.py), or null when it has no fixes.</summary>
+    public async Task<JsonObject?> CheckPatchAsync(string addonVersion, CancellationToken token = default)
+    {
+        if (!Regex.IsMatch(addonVersion, @"^\d+\.\d+\.\d+$")) return null;
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+        timeout.CancelAfter(TimeSpan.FromSeconds(20));
+        using var request = new HttpRequestMessage(HttpMethod.Get, $"{PatchesUrl}main/patches/{addonVersion}.json");
+        request.Headers.UserAgent.ParseAdd("FrostyBlender-Updater/1.0");
+        using var response = await _http.SendAsync(request, timeout.Token);
+        if (response.StatusCode == System.Net.HttpStatusCode.NotFound) return null;
+        response.EnsureSuccessStatusCode();
+        var manifest = JsonNode.Parse(await response.Content.ReadAsStringAsync(timeout.Token)) as JsonObject
+            ?? throw new InvalidDataException("The fix description is not a JSON object.");
+        if (manifest["version"]?.GetValue<string>() != addonVersion) return null;
+        return manifest;
+    }
+
+    /// <summary>Downloads every file of a fix at its commit into folder; Blender checks the checksums again.</summary>
+    public async Task DownloadPatchAsync(JsonObject manifest, string folder, IProgress<int>? progress = null,
+        CancellationToken token = default)
+    {
+        var commit = manifest["commit"]?.GetValue<string>() ?? "";
+        if (!Regex.IsMatch(commit, "^[0-9a-f]{40}$")) throw new InvalidDataException("The fix has no commit.");
+        var files = manifest["files"]?.AsObject() ?? throw new InvalidDataException("The fix lists no files.");
+        var done = 0;
+        foreach (var (path, digest) in files)
+        {
+            if (!PatchPath.IsMatch(path)) throw new InvalidDataException("The fix may not change " + path);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            timeout.CancelAfter(TimeSpan.FromMinutes(2));
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"{PatchesUrl}{commit}/{path}");
+            request.Headers.UserAgent.ParseAdd("FrostyBlender-Updater/1.0");
+            using var response = await _http.SendAsync(request, timeout.Token);
+            response.EnsureSuccessStatusCode();
+            var data = await response.Content.ReadAsByteArrayAsync(timeout.Token);
+            var actual = "sha256:" + Convert.ToHexString(SHA256.HashData(data)).ToLowerInvariant();
+            if (actual != digest?.GetValue<string>()) throw new InvalidDataException("Checksum mismatch for " + path);
+            var target = Path.Combine(folder, path.Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            await File.WriteAllBytesAsync(target, data, timeout.Token);
+            progress?.Report(100 * ++done / files.Count);
+        }
+    }
+
     public static string InstalledExecutable()
     {
         var path = Environment.ProcessPath;

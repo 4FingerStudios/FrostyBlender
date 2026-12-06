@@ -18,7 +18,7 @@ public sealed record NavItem(Section Section, string Title, string Glyph);
 
 public partial class MainViewModel : ObservableObject
 {
-    public const string DiscordUrl = "https://discord.gg/Vh7cgGzUyB";
+    public const string DiscordUrl = "https://discord.gg/z9e5WsS7mC";
     public const string GitHubUrl = "https://github.com/4FingerStudios/FrostyBlender";
     /// <summary>The FrostyBlender application in the Discord Developer Portal (its Application ID, which is
     /// public). Empty turns Rich Presence and Discord login off. FROSTYBLENDER_DISCORD_APP overrides it.</summary>
@@ -66,6 +66,7 @@ public partial class MainViewModel : ObservableObject
         _ = Tick();
         if (LinkLoaded) _ = IsExplorer ? LoadExplorer(false) : Scan(false);
         InitializeUpdates();
+        InitializeLeaderboard();
     }
 
     public IReadOnlyList<NavItem> Nav { get; } = new[]
@@ -77,6 +78,7 @@ public partial class MainViewModel : ObservableObject
         new NavItem(Section.Effects, "Effects", "\uE945"),
         new NavItem(Section.Animations, "Animations", "\uE714"),
         new NavItem(Section.Explorer, "Explorer", "\uEC50"),
+        new NavItem(Section.Plugins, "Plugins", "\uEA86"),
         new NavItem(Section.Settings, "Settings", "\uE713"),
     };
 
@@ -131,9 +133,10 @@ public partial class MainViewModel : ObservableObject
     private string? _backdropPath;
 
     public Section Section => SelectedNav?.Section ?? Section.Maps;
-    public bool IsBrowser => Section is not (Section.Settings or Section.Explorer);
+    public bool IsBrowser => Section is not (Section.Settings or Section.Explorer or Section.Plugins);
     public bool IsExplorer => Section == Section.Explorer;
     public bool IsSettings => Section == Section.Settings;
+    public bool IsPlugins => Section == Section.Plugins;
     public bool HasItems => Section is not Section.Maps;
     public bool IsCharacterLike => Section is Section.Characters or Section.Npcs;
     public bool IsNpcs => Section == Section.Npcs;
@@ -205,6 +208,8 @@ public partial class MainViewModel : ObservableObject
         OnPropertyChanged(nameof(SignedIn));
         OnPropertyChanged(nameof(DiscordName));
         OnPropertyChanged(nameof(DiscordHandle));
+        OnPropertyChanged(nameof(LeaderboardCanJoin));
+        OnPropertyChanged(nameof(LeaderboardNeedsSignIn));
     }
 
     partial void OnDiscordPresenceChanged(bool value)
@@ -282,7 +287,7 @@ public partial class MainViewModel : ObservableObject
             details = $"Porting {SelectedEntry.Title} to Blender";
             state = game;
         }
-        else if (Section == Section.Settings)
+        else if (Section is Section.Settings or Section.Plugins)
         {
             details = "In settings";
             state = "Getting ready to port";
@@ -302,12 +307,13 @@ public partial class MainViewModel : ObservableObject
 
     partial void OnSelectedNavChanged(NavItem value)
     {
-        foreach (var name in new[] { nameof(Section), nameof(IsBrowser), nameof(IsExplorer), nameof(IsSettings), nameof(HasItems),
+        foreach (var name in new[] { nameof(Section), nameof(IsBrowser), nameof(IsExplorer), nameof(IsSettings), nameof(IsPlugins), nameof(HasItems),
                      nameof(IsCharacterLike), nameof(IsNpcs), nameof(ShowCursorOption), nameof(IsAnimations), nameof(IsMaps), nameof(IsBfnMaps), nameof(SectionTitle), nameof(SectionBlurb),
                      nameof(SendText), nameof(ItemsHeader), nameof(Hint), nameof(CanSendUnreal) })
             OnPropertyChanged(name);
         if (IsBrowser) _ = Scan(false);
         if (IsExplorer) _ = LoadExplorer(false);
+        if (IsPlugins) RefreshPlugins();
     }
 
     partial void OnGameChanged(string value)
@@ -690,7 +696,7 @@ public partial class MainViewModel : ObservableObject
 
     private async Task LoadPortraits(Section section, string game, List<Entry> entries)
     {
-        if (section is Section.Settings or Section.Effects || entries.Count == 0) return;
+        if (section is Section.Settings or Section.Plugins or Section.Effects || entries.Count == 0) return;
         if (_icons.Problem is { } problem)
         {
             JobStatus = problem;
@@ -803,6 +809,7 @@ public partial class MainViewModel : ObservableObject
                     "failed" => "✖ " + message,
                     _ => message.Length > 0 ? message : "Working…",
                 };
+                if (state == "done") CountExport();
                 if (state is "done" or "failed") _job = null;
             }
         }

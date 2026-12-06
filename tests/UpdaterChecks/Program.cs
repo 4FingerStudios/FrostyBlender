@@ -116,6 +116,72 @@ finally
         catch (IOException) when (attempt < 20) { await Task.Delay(250); }
     }
 }
+// Small fixes: the real GitHub file at a commit, checked against its sha256.
+{
+    var fixDir = Path.Combine(Path.GetTempPath(), "fb-fix-" + Guid.NewGuid().ToString("N"));
+    try
+    {
+        var commit = "c9f25449a53be0a0615d88a1397bd73e0e8e6010";
+        var good = new System.Text.Json.Nodes.JsonObject
+        {
+            ["version"] = "1.26.5", ["patch"] = 1, ["commit"] = commit,
+            ["files"] = new System.Text.Json.Nodes.JsonObject { ["tools/cosmetics.py"] = "sha256:d879e0f87cea9df891e494adedffaca6e2318002487b45331c1df55feecb7d06" }
+        };
+        var real = new AppUpdater();
+        await real.DownloadPatchAsync(good, fixDir);
+        Check(File.Exists(Path.Combine(fixDir, "tools", "cosmetics.py")), "Downloads a fix file at its commit and checks it");
+        var bad = (System.Text.Json.Nodes.JsonObject)good.DeepClone();
+        bad["files"]!["tools/cosmetics.py"] = "sha256:" + new string('0', 64);
+        await Reject(() => real.DownloadPatchAsync(bad, fixDir + "-bad"), "Rejects a fix file with the wrong checksum");
+        var evil = (System.Text.Json.Nodes.JsonObject)good.DeepClone();
+        evil["files"] = new System.Text.Json.Nodes.JsonObject { ["../app/x.py"] = "sha256:" + new string('0', 64) };
+        await Reject(() => real.DownloadPatchAsync(evil, fixDir + "-evil"), "Rejects a fix path outside tools and the add-on");
+        Check(await real.CheckPatchAsync("1.26.5") == null, "No fixes file means no fixes");
+    }
+    finally { if (Directory.Exists(fixDir)) Directory.Delete(fixDir, true); }
+}
+
+// Plugin zips.
+{
+    var root = Path.Combine(Path.GetTempPath(), "fb-plugins-" + Guid.NewGuid().ToString("N"));
+    Directory.CreateDirectory(root);
+    string Zip(string name, params (string Path, string Text)[] files)
+    {
+        var zip = Path.Combine(root, name);
+        using var archive = System.IO.Compression.ZipFile.Open(zip, System.IO.Compression.ZipArchiveMode.Create);
+        foreach (var (path, text) in files)
+            using (var w = new StreamWriter(archive.CreateEntry(path).Open())) w.Write(text);
+        return zip;
+    }
+    try
+    {
+        var plugins = Path.Combine(root, "plugins");
+        var id = PluginInstaller.Install(Zip("x.zip", ("My Plugin/plugin.json", "{}"), ("My Plugin/plugin.py", "def register(fb): pass"), ("My Plugin/data/a.txt", "a")), plugins);
+        Check(id == "my_plugin" && File.Exists(Path.Combine(plugins, id, "data", "a.txt")), "Installs a plugin zip with a top folder");
+        id = PluginInstaller.Install(Zip("Flat-One.zip", ("plugin.json", "{}"), ("plugin.py", "")), plugins);
+        Check(id == "flat-one" && File.Exists(Path.Combine(plugins, id, "plugin.py")), "Installs a flat plugin zip under the zip's name");
+        id = PluginInstaller.Install(Zip("y.zip", ("My Plugin/plugin.json", "{\"version\":\"2\"}"), ("My Plugin/plugin.py", "")), plugins);
+        Check(File.ReadAllText(Path.Combine(plugins, "my_plugin", "plugin.json")).Contains("\"2\"") && !Directory.Exists(Path.Combine(plugins, "my_plugin", "data")), "Replaces an installed plugin");
+        Check(Directory.GetDirectories(plugins).All(d => !Path.GetFileName(d).StartsWith(".install")), "Leaves no install folders behind");
+        try { PluginInstaller.Install(Zip("n.zip", ("plugin.json", "{}")), plugins); throw new Exception("Expected rejection: no plugin.py"); }
+        catch (InvalidDataException) { Check(true, "Rejects a zip without plugin.py"); }
+        try { PluginInstaller.Install(Zip("e.zip", ("a/plugin.json", "{}"), ("a/plugin.py", ""), ("a/../../evil.py", "")), plugins); throw new Exception("Expected rejection: traversal"); }
+        catch (InvalidDataException) { Check(!File.Exists(Path.Combine(root, "evil.py")), "Rejects a zip that writes outside its folder"); }
+    }
+    finally { Directory.Delete(root, true); }
+}
+
+// Leaderboard posts (the bot's test_bot.py verifies this one).
+{
+    var code = Leaderboard.NewCode();
+    Check(code.Length == 20 && code.All(c => "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".Contains(c)), "Makes a 20-character link code");
+    Check(Leaderboard.Pretty("ABCDEFGHJKLMNPQRSTUV") == "ABCD-EFGH-JKLM-NPQR-STUV", "Shows the code in groups of four");
+    var post = Leaderboard.Post("123456789012345678", 42, DateTimeOffset.UtcNow.ToUnixTimeSeconds(), "ABCDEFGHJKLMNPQRSTUV");
+    File.WriteAllText(Path.Combine(Path.GetTempPath(), "fb-leaderboard-post.txt"), post);
+    Check(post.StartsWith("FBX1 123456789012345678 42 ") && post.Split(' ')[4].Length == 64, "Signs a leaderboard post");
+    Check(Leaderboard.Ready, "Leaderboard webhook is a Discord webhook URL");
+}
+
 Console.WriteLine($"{count} updater checks passed.");
 
 static Process StartPowerShell(string script)

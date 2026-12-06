@@ -41,7 +41,7 @@ public sealed class DiscordPresence : IDisposable
             ["assets"] = new JsonObject { ["large_image"] = IconUrl, ["large_text"] = "FrostyBlender: PvZ to Blender" },
             ["buttons"] = new JsonArray(
                 new JsonObject { ["label"] = "Get FrostyBlender", ["url"] = "https://github.com/4FingerStudios/FrostyBlender/releases" },
-                new JsonObject { ["label"] = "Join the Discord", ["url"] = "https://discord.gg/Vh7cgGzUyB" }),
+                new JsonObject { ["label"] = "Join the Discord", ["url"] = "https://discord.gg/z9e5WsS7mC" }),
         };
         await Send(activity);
     }

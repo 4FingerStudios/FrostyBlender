@@ -627,7 +627,7 @@ classes = (FrostbitePreferences, FrostbiteMap, FrostbiteState, FROSTBITE_OT_buil
 
 
 # The Customizations tab uses the helpers above, so it is imported after them.
-from . import animation_import, animations_ui, app_link, cosmetics_ui, effects_ui, npcs_ui, props_ui, rig_tools  # noqa: E402
+from . import animation_import, animations_ui, app_link, cosmetics_ui, effects_ui, npcs_ui, plugins, props_ui, rig_tools  # noqa: E402
 
 try:  # Export for Unreal is dev only: release builds leave its files out (build.py --dev keeps them)
     from . import unreal_export  # noqa: E402
@@ -661,6 +661,7 @@ def register():
     effects_ui.register()
     rig_tools.register()
     animations_ui.register()
+    plugins.register()
     # Persistent: Blender drops other timers when it loads a file, so opening Blender by
     # double-clicking a .blend would otherwise never start the app link.
     bpy.app.timers.register(_apply_link, first_interval=1.0, persistent=True)
@@ -672,6 +673,7 @@ def unregister():
     if bpy.app.timers.is_registered(_apply_link):
         bpy.app.timers.unregister(_apply_link)
     app_link.stop()
+    plugins.unregister()
     animations_ui.unregister()
     rig_tools.unregister()
     effects_ui.unregister()

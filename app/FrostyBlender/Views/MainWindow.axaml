@@ -702,6 +702,52 @@
           </Border>
         </Grid>
 
+        <!-- ================= plugins ================= -->
+        <ScrollViewer IsVisible="{Binding IsPlugins}">
+          <StackPanel Margin="22,16,22,22" Spacing="14" MaxWidth="780" HorizontalAlignment="Left">
+            <StackPanel Spacing="3">
+              <TextBlock Classes="h1" Text="Plugins" />
+              <TextBlock Classes="muted" FontSize="13" TextWrapping="Wrap"
+                         Text="Add-ons for FrostyBlender made by the community. They run in Blender after each import or add their own buttons to the Plugins tab in Blender's sidebar." />
+            </StackPanel>
+            <Border Classes="card">
+              <StackPanel Spacing="10">
+                <TextBlock Classes="muted" TextWrapping="Wrap" Foreground="#F2C14E"
+                           Text="Plugins are Python code that runs inside Blender with the same access as any Blender add-on. Only install plugins from people you trust." />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Classes="accent" Content="Install from .zip…" Command="{Binding InstallPluginCommand}" />
+                  <Button Content="Open plugins folder" Command="{Binding OpenPluginsFolderCommand}" />
+                  <Button Content="Refresh" Command="{Binding RefreshPluginsCommand}" />
+                  <Button Content="How to make one" Command="{Binding OpenCommand}"
+                          CommandParameter="https://github.com/4FingerStudios/FrostyBlender/blob/main/PLUGINS.md" />
+                </StackPanel>
+                <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding PluginStatus}" IsVisible="{Binding PluginStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+              </StackPanel>
+            </Border>
+            <TextBlock Classes="muted" Text="No plugins installed yet." IsVisible="{Binding NoPlugins}" />
+            <ItemsControl ItemsSource="{Binding Plugins}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:PluginRow">
+                  <Border Classes="card" Margin="0,0,0,10">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                      <ToggleSwitch IsChecked="{Binding Enabled}" OnContent="" OffContent="" VerticalAlignment="Top" Margin="0,0,10,0" />
+                      <StackPanel Grid.Column="1" Spacing="4">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" />
+                        <TextBlock Classes="muted" FontSize="11" Text="{Binding Byline}" />
+                        <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding Description}" />
+                        <TextBlock FontSize="11" Text="{Binding State}" />
+                      </StackPanel>
+                      <Button Grid.Column="2" Content="Remove" VerticalAlignment="Top"
+                              Command="{Binding $parent[ItemsControl].((vm:MainViewModel)DataContext).RemovePluginCommand}"
+                              CommandParameter="{Binding}" />
+                    </Grid>
+                  </Border>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+
         <!-- ================= settings ================= -->
         <ScrollViewer IsVisible="{Binding IsSettings}">
           <StackPanel Margin="22,16,22,22" Spacing="14" MaxWidth="780" HorizontalAlignment="Left">
@@ -732,6 +778,20 @@
                           IsVisible="{Binding UpdateAvailable}" IsEnabled="{Binding !UpdateBusy}" />
                   <Button Content="Releases" Command="{Binding OpenCommand}"
                           CommandParameter="https://github.com/4FingerStudios/FrostyBlender/releases/latest" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="card">
+              <StackPanel Spacing="14">
+                <TextBlock Classes="eyebrow" Text="SMALL FIXES" />
+                <TextBlock Classes="muted" TextWrapping="Wrap" Text="{Binding FixStatus}" />
+                <TextBlock Classes="muted" TextWrapping="Wrap"
+                           Text="Quick fixes between releases, for the add-on version you have. They swap a few of the add-on's files through Blender and work from the next import; a few need a Blender restart. With update checks on, they install by themselves when Blender connects and isn't importing." />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                  <Button Content="Check for fixes" Command="{Binding CheckForFixesCommand}" IsEnabled="{Binding !FixBusy}" />
+                  <Button Classes="accent" Content="Get fixes" Command="{Binding InstallFixesCommand}"
+                          IsVisible="{Binding FixAvailable}" IsEnabled="{Binding !FixBusy}" />
                 </StackPanel>
               </StackPanel>
             </Border>
@@ -823,7 +883,7 @@
                   <TextBlock Classes="h2" Text="Show it off, if you like" />
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                  <Button Padding="14,8" Background="#5865F2" Foreground="White" Command="{Binding OpenCommand}" CommandParameter="https://discord.gg/Vh7cgGzUyB">
+                  <Button Padding="14,8" Background="#5865F2" Foreground="White" Command="{Binding OpenCommand}" CommandParameter="https://discord.gg/z9e5WsS7mC">
                     <StackPanel Orientation="Horizontal" Spacing="8">
                       <TextBlock Classes="icon" Text="&#xE8BD;" FontSize="12" Foreground="White" VerticalAlignment="Center" />
                       <TextBlock Text="Join the Discord" FontWeight="SemiBold" VerticalAlignment="Center" />
@@ -870,6 +930,41 @@
                   <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" Text="{Binding DiscordStatus}"
                              IsVisible="{Binding DiscordStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 </StackPanel>
+              </StackPanel>
+            </Border>
+
+            <Border Classes="card">
+              <StackPanel Spacing="12">
+                <StackPanel Spacing="2">
+                  <TextBlock Classes="eyebrow" Text="LEADERBOARD" />
+                  <TextBlock Classes="h2" Text="Export leaderboard" />
+                </StackPanel>
+                <TextBlock Text="{Binding ExportCountText}" />
+                <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding !LeaderboardReady}"
+                           Text="The Discord leaderboard isn't set up in this build yet." />
+                <TextBlock Classes="muted" TextWrapping="Wrap" IsVisible="{Binding LeaderboardNeedsSignIn}"
+                           Text="Log in with Discord above to join the leaderboard in the FrostyBlender server." />
+                <StackPanel Spacing="10" IsVisible="{Binding LeaderboardCanJoin}">
+                  <CheckBox IsChecked="{Binding CountExports}">
+                    <StackPanel Spacing="2">
+                      <TextBlock Text="Count my exports on the FrostyBlender Discord leaderboard" />
+                      <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
+                                 Text="Sends only your Discord ID and how many imports and exports you've finished, never what they were. Off unless you tick it." />
+                    </StackPanel>
+                  </CheckBox>
+                  <StackPanel Spacing="8" IsVisible="{Binding CountExports}">
+                    <TextBox IsReadOnly="True" Text="{Binding LinkCommand}" FontFamily="Consolas" />
+                    <StackPanel Orientation="Horizontal" Spacing="8">
+                      <Button Classes="accent" Content="Copy" Command="{Binding CopyLinkCommandCommand}" />
+                      <Button Content="New code" Command="{Binding NewLinkCodeCommand}"
+                              ToolTip.Tip="Makes a new code if someone saw yours. Run /link again with it." />
+                    </StackPanel>
+                    <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap"
+                               Text="Keep this code to yourself: it proves the counts are yours. In the server, /leaderboard shows the top exporters." />
+                  </StackPanel>
+                </StackPanel>
+                <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" Text="{Binding LeaderboardStatus}"
+                           IsVisible="{Binding LeaderboardStatus, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
               </StackPanel>
             </Border>
 

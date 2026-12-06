@@ -7,5 +7,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../app/FrostyBlender/Services/AppUpdater.cs" Link="AppUpdater.cs" />
+    <Compile Include="../../app/FrostyBlender/Services/PluginInstaller.cs" Link="PluginInstaller.cs" />
+    <Compile Include="../../app/FrostyBlender/Services/Leaderboard.cs" Link="Leaderboard.cs" />
   </ItemGroup>
 </Project>

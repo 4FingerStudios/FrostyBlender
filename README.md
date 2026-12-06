@@ -103,6 +103,8 @@ Maps and props show each map's loading screen, so you can see what you're portin
 
 Browsing works even when Blender is closed. Imports run in Blender exactly as if you'd pressed Import in the add-on's tab. The add-on only listens on this PC (`127.0.0.1`, port 24567), and you can turn the link off in its preferences under **Link to the FrostyBlender app**.
 
+**Plugins:** community add-ons that run in Blender after each import or add their own buttons. Install them from the app's **Plugins** page (from a .zip) and switch them on there. Plugins are Python code with full access, so only install ones from people you trust. To write one, see [PLUGINS.md](PLUGINS.md).
+
 **Discord (optional, in Settings):** with the Discord app running, your profile shows *Playing FrostyBlender* with what you're browsing or porting; untick it to hide it. You can also **Log in with Discord** to show your name and avatar in the app. It only asks for your username and avatar, never sees your password, and keeps no login token.
 
 The desktop app checks the latest stable GitHub release on startup. When a newer app is available, click **Update and restart** in the sidebar or **Settings → App updates**. It verifies the download size and GitHub's SHA-256 digest (when supplied), closes the app, replaces its portable executable, and restarts. Keep the executable in a writable folder and finish imports before updating. You can disable startup checks or check manually in Settings. Failed installations try to restore the previous executable and write `%LOCALAPPDATA%\FrostyBlender\update.log`.
@@ -149,7 +151,7 @@ GPL-3.0-or-later (see `LICENSE`). This repository is the full source of the rele
 ## Community
 
 <p align="center">
-  <a href="https://discord.gg/Vh7cgGzUyB"><img src="https://img.shields.io/badge/Join%20our%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join our Discord"></a>
+  <a href="https://discord.gg/z9e5WsS7mC"><img src="https://img.shields.io/badge/Join%20our%20Discord-5865F2?style=for-the-badge&logo=discord&logoColor=white" alt="Join our Discord"></a>
 </p>
 
 ## Project stats

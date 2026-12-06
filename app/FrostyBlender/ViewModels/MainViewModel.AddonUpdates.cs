@@ -22,10 +22,13 @@ public partial class MainViewModel
     {
         var running = ping?["addon_version"]?.GetValue<string>() ?? _link.Info?.AddonVersion ?? "";
         var pending = ping == null ? _addonRestartVersion : ping["restart_required"]?.GetValue<string>();
-        if (running == _runningAddonVersion && pending == _addonRestartVersion) return;
-        _runningAddonVersion = running;
-        _addonRestartVersion = pending;
-        if (!AddonUpdateBusy) RefreshAddonUpdateStatus();
+        if (running != _runningAddonVersion || pending != _addonRestartVersion)
+        {
+            _runningAddonVersion = running;
+            _addonRestartVersion = pending;
+            if (!AddonUpdateBusy) RefreshAddonUpdateStatus();
+        }
+        RefreshFixes(ping, running);
     }
 
     private void RefreshAddonUpdateStatus()

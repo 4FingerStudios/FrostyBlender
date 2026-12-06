@@ -26,6 +26,12 @@ public sealed class AppSettings
     public bool CheckUpdatesOnStartup { get; set; } = true;
     public bool AutoDefaultLook { get; set; } = true;
     public DiscordUser? DiscordUser { get; set; }
+    // Export leaderboard (opt-in): the local count, and the link code the player gives the bot with /link.
+    public bool CountExports { get; set; }
+    public string? LeaderboardCode { get; set; }
+    public long ExportCount { get; set; }
+    public long ReportedCount { get; set; } = -1;
+    public string? ReportedFor { get; set; }
 
     private static string File => Path.Combine(BlenderLink.Folder, "settings.json");
 

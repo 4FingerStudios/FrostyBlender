@@ -80,6 +80,8 @@ public sealed class BlenderLink
 
     public Task<string> UpdateAddon(JsonObject body) => Submit("/addon-update", body);
 
+    public Task<string> PatchAddon(JsonObject body) => Submit("/addon-patch", body);
+
     private async Task<string> Submit(string path, JsonObject body)
     {
         using var request = Request(HttpMethod.Post, path);

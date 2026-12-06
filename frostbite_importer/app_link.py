@@ -12,6 +12,7 @@ an import from the app behaves exactly like one from the tab.
                       with "options": {"unreal": true} (maps, cosmetics, npcs, props), what the import added
                       is then sent on to the open Unreal Editor (unreal_export.send_to_unreal)
     POST /addon-update {"archive": "...zip", "digest": "sha256:...", "version": "..."}
+    POST /addon-patch  {"manifest": {...patches/<version>.json}, "folder": "...downloaded files"}
 
 Requests must carry the X-FrostyBlender header and no Origin header, so a web page in a
 browser cannot drive Blender. link.json (in %LOCALAPPDATA%/FrostyBlender) tells the app the
@@ -54,6 +55,12 @@ def _read_version():
 
 _loaded_version = _read_version()
 _restart_required = None
+_patch_restart = False  # a fix replaced add-on files: they load on the next Blender start
+
+
+def _patch_level():
+    from . import addon_patch
+    return addon_patch.installed(Path(__file__).resolve().parent)['patch']
 
 
 def _version():
@@ -111,7 +118,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         if self.path == '/ping':
             self._send(200, {'ok': True, 'addon_version': _version(), 'blender_version': bpy.app.version_string,
-                             'addon_update': True, 'restart_required': _restart_required})
+                             'addon_update': True, 'restart_required': _restart_required,
+                             'addon_patch': _patch_level(), 'patch_restart': _patch_restart})
         elif self.path == '/status':
             self._send(200, {'ok': True, 'tabs': _snapshot.get('tabs', {}), 'jobs': _jobs})
         elif self.path == '/armatures':
@@ -122,7 +130,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self._allowed():
             return
-        if self.path not in ('/import', '/addon-update'):
+        if self.path not in ('/import', '/addon-update', '/addon-patch'):
             self._send(404, {'ok': False, 'error': 'Not found'})
             return
         try:
@@ -136,6 +144,10 @@ class Handler(BaseHTTPRequestHandler):
                 request['kind'] = 'addon_update'
                 if not all(isinstance(request.get(k), str) for k in ('archive', 'digest', 'version')):
                     raise ValueError('Missing update archive, checksum or version')
+            elif self.path == '/addon-patch':
+                request['kind'] = 'addon_patch'
+                if not isinstance(request.get('manifest'), dict) or not isinstance(request.get('folder'), str):
+                    raise ValueError('Missing fix description or folder')
             elif request.get('kind') not in KINDS or request.get('game') not in ('GW1', 'GW2', 'BFN'):
                 raise ValueError('Unknown kind or game')
         except (ValueError, TypeError) as error:
@@ -228,9 +240,20 @@ def _override():
 
 def _run(request):
     """Fill the request's tab and press its Import button; returns an error text or ''."""
-    global _restart_required
+    global _restart_required, _patch_restart
     if _restart_required:
         return 'Add-on updated. Save your work and restart Blender before importing or updating again.'
+    if request['kind'] == 'addon_patch':
+        from . import addon_patch
+        _snap()
+        if any(tab['busy'] for tab in _snapshot.get('tabs', {}).values()):
+            return 'Wait for all Blender imports to finish before installing fixes'
+        folder = Path(request['folder']).resolve()
+        if (link_dir() / 'updates').resolve() not in folder.parents:
+            return 'Fixes must be in the FrostyBlender updates folder'
+        result = addon_patch.install(request['manifest'], folder, _version(), Path(__file__).resolve().parent)
+        _patch_restart = _patch_restart or result['restart']
+        return ''
     if request['kind'] == 'addon_update':
         from . import addon_update
         _snap()
@@ -400,6 +423,8 @@ def tick():
                 _jobs[job].update(state='failed', message=error)
             elif request['kind'] == 'addon_update':
                 _jobs[job].update(state='done', message='Add-on updated. Save your work and restart Blender.')
+            elif request['kind'] == 'addon_patch':
+                _jobs[job].update(state='done', message='Fix %d installed.' % _patch_level())
     except queue.Empty:
         pass
     try:

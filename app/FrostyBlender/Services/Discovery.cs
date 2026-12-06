@@ -125,4 +125,4 @@ public sealed class Discovery
     }
 }
 
-public enum Section { Maps, Characters, Npcs, Props, Effects, Animations, Explorer, Settings }
+public enum Section { Maps, Characters, Npcs, Props, Effects, Animations, Explorer, Plugins, Settings }

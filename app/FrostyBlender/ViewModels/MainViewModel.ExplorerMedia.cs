@@ -220,6 +220,7 @@ public partial class MainViewModel
             var result = await ExportSounds(chosen, ExplorerDest);
             var written = result["written"]?.AsArray().Count ?? 0;
             var errors = result["errors"]?.AsArray() ?? new JsonArray();
+            if (written > 0) CountExport();
             ExplorerStatus = $"Saved {written} WAV file{(written == 1 ? "" : "s")} to {ExplorerDest}" +
                 (errors.Count > 0 ? $". {errors.Count} couldn't be exported: {errors[0]?["name"]} ({errors[0]?["error"]})" : ".");
         }
@@ -355,6 +356,7 @@ public partial class MainViewModel
         {
             var result = await _discovery.Run("explorer-text-export", Game, "--dest", dest);
             var languages = result["languages"]?.AsArray().Count ?? 0;
+            CountExport();
             ExplorerStatus = $"Saved {result["count"]?.GetValue<int>():N0} strings in {languages} language{(languages == 1 ? "" : "s")} " +
                 $"to strings.csv and strings.json in {dest}.";
         }
